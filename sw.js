@@ -4,12 +4,12 @@
 //    Ini yang memaksa browser hapus cache lama dan ambil fresh
 // ═══════════════════════════════════════════════════════════
 
-const APP_VERSION  = 'homt-v2.5';   // ← UPDATE INI setiap deploy
+const APP_VERSION  = 'homt-v2.6';   // ← UPDATE INI setiap deploy
 const FONT_CACHE   = 'homt-fonts-v1';
 const PHOTO_CACHE  = 'homt-photos-v1';
 const PHOTO_TTL_MS = 24 * 60 * 60 * 1000;
 
-// App shell — JANGAN cache Room_Defect.html di sini
+// App shell — JANGAN cache H_O_M_T.html di sini
 // Biarkan HTML selalu fresh dari network agar perubahan login/role langsung terasa
 const PRECACHE_URLS = [
   'manifest.json',
@@ -66,9 +66,9 @@ self.addEventListener('fetch', event => {
   if (url.startsWith('chrome-extension://')) return;
   if (url.startsWith('moz-extension://')) return;
 
-  // 1. Room_Defect.html → SELALU Network First (jangan cache HTML)
+  // 1. H_O_M_T.html → SELALU Network First (jangan cache HTML)
   //    Ini kunci agar perubahan login/role langsung terasa tanpa clear cache
-  if (url.includes('Room_Defect.html') || url.endsWith('/') && !url.includes('.')) {
+  if (url.includes('H_O_M_T.html') || url.includes('Room_Defect.html') || url.endsWith('/') && !url.includes('.')) {
     event.respondWith(
       fetch(req)
         .then(res => {
@@ -223,7 +223,7 @@ self.addEventListener('push', event => {
         icon:    'icon-192.png',
         badge:   'icon-192.png',
         tag:     d.tag     || 'homt',
-        data:    { url: d.url || 'Room_Defect.html' },
+        data:    { url: d.url || 'H_O_M_T.html' },
         actions: [
           { action: 'open',    title: 'Buka' },
           { action: 'dismiss', title: 'Tutup' },
@@ -236,10 +236,10 @@ self.addEventListener('push', event => {
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   if (event.action === 'dismiss') return;
-  const url = event.notification.data?.url || 'Room_Defect.html';
+  const url = event.notification.data?.url || 'H_O_M_T.html';
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
-      const existing = list.find(c => c.url.includes('Room_Defect'));
+      const existing = list.find(c => c.url.includes('H_O_M_T'));
       if (existing) { existing.focus(); existing.navigate(url); }
       else clients.openWindow(url);
     })

@@ -2723,7 +2723,7 @@ const CONFIG = {
 // STATE
 // ════════════════════════════════════════════════════
 let STATE = {
-  user: null, role: 'HK',
+  user: null, role: 'HK', token: null,
   defects: [], activeFilter: 'ALL', _areaFilter: 'ALL', _reportAreaType: 'ROOM',
   projects: [], projFilter: 'ALL', projDeptFilter: 'ALL', currentProject: null,
   currentDefect: null,
@@ -3102,7 +3102,7 @@ async function gasCall(action, payload = {}) {
       const resp = await fetch(CONFIG.GAS_URL, {
         method:      'POST',
         headers:     { 'Content-Type': 'text/plain' },
-        body:        JSON.stringify({ action, payload }),
+        body:        JSON.stringify({ action, payload, token: STATE.token || undefined }),
         mode:        'cors',
         credentials: 'omit',
         redirect:    'follow',
@@ -3125,7 +3125,11 @@ async function gasCall(action, payload = {}) {
         throw new Error(`Response tidak valid (${text.substring(0, 80).trim()}...)`);
       }
 
-      if (!json.success) throw new Error(json.error || 'GAS error tidak diketahui');
+      if (!json.success) {
+        const _gerr = new Error(json.error || 'GAS error tidak diketahui');
+        if (String(json.error || '').indexOf('UNAUTHORIZED') === 0) _gerr._authExpired = true;
+        throw _gerr;
+      }
 
       STATE.gasAvailable = true;
       _gasResetConnectionBanner();
@@ -3141,6 +3145,8 @@ async function gasCall(action, payload = {}) {
 
       console.warn(`[GAS] Attempt ${attempt + 1} failed — ${err.message}`);
 
+      if (err._authExpired) { lastErr = err; break; }
+
       // Jika error bukan timeout/network (misal error GAS logic atau HTML redirect),
       // jangan retry — langsung throw
       if (!isAbort && !isNetwork) {
@@ -3150,6 +3156,12 @@ async function gasCall(action, payload = {}) {
       }
       // Timeout atau network error → coba lagi
     }
+  }
+
+  // Sesi berakhir — jangan tampilkan banner koneksi / data mock
+  if (lastErr && lastErr._authExpired) {
+    _handleAuthExpired();
+    throw lastErr;
   }
 
   // Semua attempt gagal
@@ -3188,7 +3200,7 @@ function _gasShowConnectionBanner(reason) {
     <div style="flex:1;min-width:0">
       <div style="font-size:12px;font-weight:700;color:#fff">Koneksi GAS Terputus</div>
       <div style="font-size:10px;color:rgba(255,255,255,.8);overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
-           title="${reason}">${reason}</div>
+           title="${escHtml(reason)}">${escHtml(reason)}</div>
     </div>
     <button onclick="_gasRetryConnection()" style="
       background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.4);
@@ -3339,7 +3351,7 @@ const gasUpdateDef = (d) => {
 // ════════════════════════════════════════════════════
 const SESSION_KEY = 'rdv_session_v1';
 function saveSession() {
-  try { localStorage.setItem(SESSION_KEY, JSON.stringify({ user: STATE.user, role: STATE.role, savedAt: Date.now() })); } catch(e) {}
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify({ user: STATE.user, role: STATE.role, token: STATE.token || null, savedAt: Date.now() })); } catch(e) {}
 }
 function clearSession() { try { localStorage.removeItem(SESSION_KEY); } catch(e) {} }
 function restoreSession() {
@@ -3352,7 +3364,7 @@ function restoreSession() {
   } catch(e) { return false; }
 }
 function applySession(s) {
-  STATE.user = s.user; STATE.role = s.role;
+  STATE.user = s.user; STATE.role = s.role; STATE.token = s.token || null;
   $id('auth-screen').style.display = 'none';
   $id('app-shell').classList.add('visible');
   $id('topbar-role').textContent = STATE.role;
@@ -3421,6 +3433,7 @@ async function doLogin() {
 
   try {
     let loginAllowed = false;
+    let loginToken = null;
     let loginWarning = '';
 
     try {
@@ -3435,6 +3448,7 @@ async function doLogin() {
         return;
       }
       loginAllowed = true;
+      if (vResult?.token) loginToken = vResult.token;
       if (vResult?.warning) loginWarning = vResult.warning;
 
     } catch (gasErr) {
@@ -3451,6 +3465,7 @@ async function doLogin() {
     // ── Terapkan session ──
     STATE.user = name;
     STATE.role = role;
+    STATE.token = loginToken;
 
     $id('auth-screen').style.display  = 'none';
     $id('app-shell').classList.add('visible');
@@ -3470,6 +3485,7 @@ async function doLogin() {
     startPolling();
     startLiveTick();
     requestNotificationPermission();
+    const _loginPage = _initialPageFromUrl(); if (_loginPage) showPage(_loginPage);
 
     if (loginWarning) {
       showToast('warn', 'Login berhasil (offline)', loginWarning);
@@ -3485,11 +3501,20 @@ async function doLogin() {
   }
 }
 
+function _handleAuthExpired() {
+  clearSession();
+  STATE.token = null;
+  try { stopPolling(); } catch(e) {}
+  const shell = $id('app-shell'); if (shell) shell.classList.remove('visible');
+  const authScr = $id('auth-screen'); if (authScr) authScr.style.display = 'flex';
+  showToast('warn', '🔒 Sesi berakhir', 'Silakan login ulang untuk melanjutkan');
+}
+
 function doLogout() {
   clearSession(); stopPolling();
   $id('app-shell').classList.remove('visible');
   $id('auth-screen').style.display = 'flex';
-  STATE.user = null; STATE.role = 'HK';
+  STATE.user = null; STATE.role = 'HK'; STATE.token = null;
   STATE.defects = []; STATE.projects = [];
   STATE.photoBeforeData = null; STATE.photoAfterData = null;
   STATE.lastDefectSnapshot = ''; STATE.badgeCount = 0;
@@ -3571,9 +3596,18 @@ function _parseTs(val) {
   return null;
 }
 
+function escHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
 function normalizeDefect(d) {
   // FIX v7: paksa semua field teks ke String untuk mencegah TypeError
-  const desc = String(d.Description || d.desc || d.description || '');
+  const desc = escHtml(String(d.Description || d.desc || d.description || ''));
   const defectId = d.ID || d.id || '';
 
   // ── FIX: Merge localStorage cache agar photoAfter & status tidak rollback saat polling
@@ -3708,6 +3742,14 @@ function updateNavForRole(role) {
   });
 }
 
+function _initialPageFromUrl() {
+  try {
+    const p = new URLSearchParams(window.location.search).get('page');
+    if (p && document.getElementById('page-' + p)) return p;
+  } catch(e) {}
+  return null;
+}
+
 function showPage(page) {
   const allowed = ROLE_ACCESS[STATE.role] || [];
   if (STATE.user && !allowed.includes(page)) {
@@ -3818,7 +3860,7 @@ function renderDashboard() {
     if (wMat) {
       const mats = STATE.defects
         .filter(d => d.status === 'WAITING_MATERIAL' && d.materialNote)
-        .map(d => `${_roomLabel(d)}: ${d.materialNote}`);
+        .map(d => `${escHtml(_roomLabel(d))}: ${escHtml(d.materialNote)}`);
       wMat.innerHTML = mats.length
         ? mats.slice(0,3).map(m => `<div>📦 ${m}</div>`).join('')
         : '';
@@ -3985,7 +4027,7 @@ function renderUrgentPanel() {
     return `<div class="urgent-item" onclick="openDefect('${d.id}')">
       <div class="urgent-score-box ${urg}">${d._score}</div>
       <div style="flex:1;min-width:0">
-        <div style="font-size:13px;font-weight:700;color:var(--text-0);margin-bottom:2px">${_roomLabel(d)} — ${(d.category||'').replace('_','/')} <span class="urg-chip ${urg}" style="margin-left:5px">${urg}</span></div>
+        <div style="font-size:13px;font-weight:700;color:var(--text-0);margin-bottom:2px">${escHtml(_roomLabel(d))} — ${escHtml((d.category||'').replace('_','/'))} <span class="urg-chip ${urg}" style="margin-left:5px">${urg}</span></div>
         <div style="font-size:11px;color:var(--text-1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${(d.desc||'').substring(0,55)}</div>
         <div class="dur-row" style="margin-top:4px">
           <span class="dur-badge ongoing">⏳ ${onLabel}</span>
@@ -4081,7 +4123,7 @@ function renderEngPersonalStats() {
       const durLabel = oh > 0 ? `${oh}j ${om}m` : `${om}m`;
       return `<div onclick="openDefect('${d.id}')" style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--border)">
         <div>
-          <div style="font-size:13px;font-weight:700;color:var(--text-0)">${_roomLabel(d)}</div>
+          <div style="font-size:13px;font-weight:700;color:var(--text-0)">${escHtml(_roomLabel(d))}</div>
           <div style="font-size:11px;color:var(--text-1)">${(d.category||'').replace('_','/')} · ${(d.desc||'').substring(0,40)}</div>
         </div>
         <div style="text-align:right;flex-shrink:0;margin-left:8px">
@@ -4127,7 +4169,7 @@ function renderEngPersonalStats() {
         const statusLabel = d.status === 'CLOSED' ? '✅ Closed' : '🔵 Resolved';
         return `<div onclick="openDefect('${d.id}')" style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)">
           <div style="min-width:0;flex:1">
-            <div style="font-size:12px;font-weight:700;color:var(--text-0)">${_roomLabel(d)} <span style="font-size:10px;color:var(--text-2);font-weight:400">${d.id}</span></div>
+            <div style="font-size:12px;font-weight:700;color:var(--text-0)">${escHtml(_roomLabel(d))} <span style="font-size:10px;color:var(--text-2);font-weight:400">${escHtml(d.id)}</span></div>
             <div style="font-size:11px;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${(d.category||'').replace('_','/')} · ${(d.desc||'').substring(0,35)}</div>
           </div>
           <div style="flex-shrink:0;text-align:right;margin-left:8px">
@@ -4230,7 +4272,7 @@ function renderDefectList() {
       const icon = matchedKey ? reasonIconMap[matchedKey] : '⏸';
       // Tampilkan reason: hilangkan prefix key jika ada, sisakan keterangan
       const displayNote = note || 'Penundaan';
-      const assignEl = d.assignedTo ? `<span style="font-size:10px;color:#a78bfa;margin-left:4px">→ ${d.assignedTo.split(' ')[0]}</span>` : '';
+      const assignEl = d.assignedTo ? `<span style="font-size:10px;color:#a78bfa;margin-left:4px">→ ${escHtml(d.assignedTo.split(' ')[0])}</span>` : '';
       durHtml = `<div class="dur-row">
         <span class="dur-badge" style="color:#a78bfa;border-color:rgba(167,139,250,.35)">${icon} ${displayNote}</span>
         ${assignEl}
@@ -4247,8 +4289,8 @@ function renderDefectList() {
     } else if (d.status === 'RESOLVED' || d.status === 'CLOSED') {
       durHtml = `<div class="dur-row">
         ${d.waitDurationLabel   ? `<span class="dur-badge wait">🕐 ${d.waitDurationLabel}</span>` : ''}
-        ${d.repairDurationLabel ? `<span class="dur-badge repair">🔧 ${d.repairDurationLabel}</span>` : ''}
-        ${d.totalDurationLabel  ? `<span class="dur-badge total">⏱ ${d.totalDurationLabel}</span>` : ''}
+        ${d.repairDurationLabel ? `<span class="dur-badge repair">🔧 ${escHtml(d.repairDurationLabel)}</span>` : ''}
+        ${d.totalDurationLabel  ? `<span class="dur-badge total">⏱ ${escHtml(d.totalDurationLabel)}</span>` : ''}
       </div>`;
     }
 
@@ -4259,7 +4301,7 @@ function renderDefectList() {
           <div class="defect-room">
             ${d.photoBefore?'📷 ':''}
             ${d.areaType==='PUBLIC' ? '🏢' : ''}
-            ${d.areaType==='PUBLIC' ? d.room : 'Kamar '+d.room}
+            ${d.areaType==='PUBLIC' ? escHtml(d.room) : 'Kamar '+escHtml(d.room)}
             ${d.areaType==='PUBLIC' ? '<span class="area-badge-public">Area Umum</span>' : ''}
           </div>
           <div class="defect-id">${d.id}</div>
@@ -4268,12 +4310,12 @@ function renderDefectList() {
       </div>
       <div class="defect-category">
         <span class="defect-cat-tag">${(d.category||'').replace('_','/')}</span>
-        <span class="defect-cat-tag" style="color:${d.priority==='HIGH'?'var(--accent-red)':d.priority==='MEDIUM'?'var(--accent-amber)':'var(--accent-green)'}">${d.priority}</span>
+        <span class="defect-cat-tag" style="color:${d.priority==='HIGH'?'var(--accent-red)':d.priority==='MEDIUM'?'var(--accent-amber)':'var(--accent-green)'}">${escHtml(d.priority)}</span>
         ${d.linkedProject ? `<span class="defect-cat-tag" style="color:#a78bfa;border-color:rgba(139,92,246,0.3)">🚀 ${d.linkedProject}</span>` : ''}
       </div>
       <div class="text-sm text-muted" style="margin-bottom:4px">${(d.desc||'').substring(0,70)}</div>
       ${durHtml}
-      <div class="defect-meta" style="margin-top:4px"><span>${d.reporter}</span><span class="defect-sla ${isPaused?'':''}${overdue?'sla-overdue':'sla-timer'}" style="${isPaused?'color:#a78bfa':''}">${slaText}</span></div>
+      <div class="defect-meta" style="margin-top:4px"><span>${escHtml(d.reporter)}</span><span class="defect-sla ${isPaused?'':''}${overdue?'sla-overdue':'sla-timer'}" style="${isPaused?'color:#a78bfa':''}">${slaText}</span></div>
     </div>`;
   }).join('');
 }
@@ -4384,7 +4426,8 @@ function _fetchPhotoDataURI(proxyUrl) {
   if (_PHOTO_CACHE.has(proxyUrl)) return _PHOTO_CACHE.get(proxyUrl);
 
   const promise = (async () => {
-    const resp = await fetch(proxyUrl, {
+    const _urlWithAuth = proxyUrl + (STATE.token ? '&t=' + encodeURIComponent(STATE.token) : '');
+    const resp = await fetch(_urlWithAuth, {
       method: 'GET',
       mode: 'cors',
       credentials: 'omit',
@@ -4539,11 +4582,11 @@ function openDefect(id) {
     : `${_roomLabel(d)} — ${(d.category||'').replace('_','/')}`;
   document.getElementById('modal-room').textContent = roomTitle;
   const assignBadge = d.assignedTo
-    ? ` <span style="color:#f59e0b;font-size:11px">→ ${d.assignedTo.split(' ')[0]}</span>` : '';
+    ? ` <span style="color:#f59e0b;font-size:11px">→ ${escHtml(d.assignedTo.split(' ')[0])}</span>` : '';
   const matBadge = d.status === 'WAITING_MATERIAL' && d.materialNote
-    ? ` <span style="color:#a78bfa;font-size:11px">⏸ ${d.materialNote}</span>` : '';
+    ? ` <span style="color:#a78bfa;font-size:11px">⏸ ${escHtml(d.materialNote)}</span>` : '';
   document.getElementById('modal-meta').innerHTML =
-    `${d.id} · ${d.priority} · ${d.reporter}${assignBadge}${matBadge}`;
+    `${escHtml(d.id)} · ${escHtml(d.priority)} · ${escHtml(d.reporter)}${assignBadge}${matBadge}`;
 
   // ── Tampilkan durasi di bawah meta
   const durMeta = document.getElementById('modal-dur-meta');
@@ -4562,15 +4605,15 @@ function openDefect(id) {
     } else if (d.repairDurationLabel||d.totalDurationLabel) {
       durHtml = `<div class="dur-row">
         ${d.waitDurationLabel  ?`<span class="dur-badge wait">🕐 Tunggu ${d.waitDurationLabel}</span>`:''}
-        ${d.repairDurationLabel?`<span class="dur-badge repair">🔧 Repair ${d.repairDurationLabel}</span>`:''}
-        ${d.totalDurationLabel ?`<span class="dur-badge total">⏱ Total ${d.totalDurationLabel}</span>`:''}
+        ${d.repairDurationLabel?`<span class="dur-badge repair">🔧 Repair ${escHtml(d.repairDurationLabel)}</span>`:''}
+        ${d.totalDurationLabel ?`<span class="dur-badge total">⏱ Total ${escHtml(d.totalDurationLabel)}</span>`:''}
       </div>`;
     }
     durMeta.innerHTML = durHtml;
   }
   document.getElementById('modal-timeline').innerHTML = (d.logs||[]).map((l,i,arr) => `
     <div class="timeline-item"><div class="timeline-dot-wrap"><div class="timeline-dot"></div>${i<arr.length-1?'<div class="timeline-line"></div>':''}</div>
-    <div class="timeline-body"><div class="timeline-action">${l.action}</div><div class="timeline-meta">${timeAgo(l.time)}</div></div></div>`).join('');
+    <div class="timeline-body"><div class="timeline-action">${escHtml(l.action)}</div><div class="timeline-meta">${timeAgo(l.time)}</div></div></div>`).join('');
   const beforeSlot = $id('photo-before');
   if (d.photoBefore) {
     beforeSlot.innerHTML = '';
@@ -4658,7 +4701,7 @@ function renderModalActions(d) {
       html += _maSolo(`<button class="btn w-full" style="background:#a78bfa;color:#fff" onclick="materialArrivedSPV()">▶️ Lanjutkan Progress</button>`);
     }
     if (d.status !== 'CLOSED') {
-      const assignLabel = d.assignedTo ? `👤 ${d.assignedTo.split(' ')[0]}` : '👤 Assign';
+      const assignLabel = d.assignedTo ? `👤 ${escHtml(d.assignedTo.split(' ')[0])}` : '👤 Assign';
       html += _maRow(
         `<button class="btn btn-secondary w-full" style="border-color:#f59e0b;color:#f59e0b" onclick="openAssignPanel()">${assignLabel}</button>`,
         `<button class="btn btn-secondary w-full" style="border-color:#22d3ee;color:#22d3ee"  onclick="openEditPanel()">✏️ Edit</button>`
@@ -4667,7 +4710,7 @@ function renderModalActions(d) {
     if (d.status === 'OPEN' || d.status === 'IN_PROGRESS') {
       const linked = d.linkedProject?.trim();
       const projBtn = linked
-        ? `<button class="btn btn-secondary w-full" style="border-color:#a78bfa;color:#a78bfa;font-size:11px" onclick="closeModal();showPage('projects')">🔗 ${linked}</button>`
+        ? `<button class="btn btn-secondary w-full" style="border-color:#a78bfa;color:#a78bfa;font-size:11px" onclick="closeModal();showPage('projects')">🔗 ${escHtml(linked)}</button>`
         : `<button class="btn btn-secondary w-full" style="border-color:#a78bfa;color:#a78bfa" onclick="escalateToProject()">🚀 Jadikan Project</button>`;
       html += _maRow(
         `<button class="btn btn-secondary w-full" style="border-color:#a78bfa;color:#a78bfa" onclick="openWaitingMaterialPanel()">⏸ Pause SLA</button>`,
@@ -4795,7 +4838,7 @@ function _showEscalateBanner(d) {
     <div>
       <div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#a78bfa;margin-bottom:3px">Eskalasi dari Defect</div>
       <div style="font-size:12px;color:var(--text-0)">
-        <strong>${d.id}</strong> · ${(d.category||'').replace('_','/')} · ${d.room || ''}
+        <strong>${escHtml(d.id)}</strong> · ${escHtml((d.category||'').replace('_','/'))} · ${escHtml(d.room || '')}
       </div>
       <div style="font-size:11px;color:var(--text-2);margin-top:2px">
         Defect ini akan otomatis ter-link ke project yang dibuat.
@@ -4919,7 +4962,7 @@ async function saveEditDefect() {
       newEntry.className = 'timeline-item';
       newEntry.innerHTML = `<div class="timeline-dot-wrap"><div class="timeline-dot"></div></div>
         <div class="timeline-body">
-          <div class="timeline-action">✏️ Diedit oleh ${STATE.user} (${STATE.role})</div>
+          <div class="timeline-action">✏️ Diedit oleh ${escHtml(STATE.user)} (${escHtml(STATE.role)})</div>
           <div class="timeline-meta">Baru saja</div>
         </div>`;
       tl.prepend(newEntry);
@@ -5079,7 +5122,7 @@ async function submitWaitingMaterial() {
     // Update modal meta badge
     const metaEl = $id('modal-meta');
     if (metaEl) {
-      const assignBadge = d.assignedTo ? ` <span style="color:#f59e0b;font-size:11px">→ ${d.assignedTo.split(' ')[0]}</span>` : '';
+      const assignBadge = d.assignedTo ? ` <span style="color:#f59e0b;font-size:11px">→ ${escHtml(d.assignedTo.split(' ')[0])}</span>` : '';
       metaEl.innerHTML = `${d.id} · ${d.priority} · ${d.reporter}${assignBadge} <span style="color:#a78bfa;font-size:11px">⏸ ${reason}</span>`;
     }
     showToast('success', '⏸ SLA di-pause', fullNote.substring(0, 50));
@@ -5173,8 +5216,8 @@ async function submitAssign() {
     // Update assigned badge di modal meta
     const metaEl = $id('modal-meta');
     if (metaEl) {
-      const base = `${d.id} · ${d.priority} · ${d.reporter}`;
-      metaEl.innerHTML = `${base} <span style="color:#f59e0b;font-size:11px">→ ${eng.split(' ')[0]}</span>`;
+      const base = `${escHtml(d.id)} · ${escHtml(d.priority)} · ${escHtml(d.reporter)}`;
+      metaEl.innerHTML = `${base} <span style="color:#f59e0b;font-size:11px">→ ${escHtml(eng.split(' ')[0])}</span>`;
     }
 
     // Update timeline
@@ -5184,8 +5227,8 @@ async function submitAssign() {
       entry.className = 'timeline-item';
       entry.innerHTML = `<div class="timeline-dot-wrap"><div class="timeline-dot"></div></div>
         <div class="timeline-body">
-          <div class="timeline-action">👤 Di-assign ke ${eng}</div>
-          <div class="timeline-meta">oleh ${STATE.user} · Baru saja</div>
+          <div class="timeline-action">👤 Di-assign ke ${escHtml(eng)}</div>
+          <div class="timeline-meta">oleh ${escHtml(STATE.user)} · Baru saja</div>
         </div>`;
       tl.prepend(entry);
     }
@@ -5216,7 +5259,7 @@ function confirmDeleteDefect() {
         ⚠️ Hapus permanen?
       </div>
       <div style="font-size:12px;color:var(--text-1);margin-bottom:14px">
-        ${d.id} · ${_roomLabel(d)} · ${d.category}<br>
+        ${escHtml(d.id)} · ${escHtml(_roomLabel(d))} · ${escHtml(d.category)}<br>
         <span style="color:var(--accent-red);font-weight:500">Tindakan ini tidak bisa dibatalkan.</span>
       </div>
       <div style="display:flex;gap:10px">
@@ -5640,7 +5683,7 @@ function renderAnalytics() {
       <div class="ana-row">
         <div class="ana-rank">#${i+1}</div>
         <div style="flex:1">
-          <div class="ana-name">${name}</div>
+          <div class="ana-name">${escHtml(name)}</div>
           <div class="ana-sub">${v.repair.length} pekerjaan selesai</div>
         </div>
         <div style="text-align:right">
@@ -5699,7 +5742,7 @@ function renderAnalytics() {
         <div class="urgent-score-box ${urg}" style="font-size:12px">${d._score}</div>
         <div style="flex:1;min-width:0">
           <div style="display:flex;align-items:center;gap:6px;margin-bottom:2px;flex-wrap:wrap">
-            <span style="font-size:12px;font-weight:700">${_roomLabel(d)}</span>
+            <span style="font-size:12px;font-weight:700">${escHtml(_roomLabel(d))}</span>
             <span class="urg-chip ${urg}">${urg}</span>
             <span style="font-size:10px;color:var(--text-1)">${d.id}</span>
             <span class="${getStatusClass(d.status)}" style="font-size:9px;padding:1px 5px">${getStatusLabel(d.status)}</span>
@@ -5708,7 +5751,7 @@ function renderAnalytics() {
           <div class="dur-row" style="margin-top:3px">
             <span class="dur-badge ongoing">⏳ ${onLabel}</span>
             ${d.waitDurationLabel?`<span class="dur-badge wait">🕐 ${d.waitDurationLabel}</span>`:''}
-            <span style="font-size:10px;color:var(--text-1)">${d.engineer||'— belum ada'}</span>
+            <span style="font-size:10px;color:var(--text-1)">${escHtml(d.engineer||'— belum ada')}</span>
           </div>
         </div>
       </div>`;
@@ -5832,8 +5875,8 @@ function _renderProjectAnalytics() {
         return `<div style="background:var(--bg-2);border-radius:8px;padding:10px 12px;margin-bottom:8px;border-left:3px solid #f59e0b">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:4px">
             <div>
-              <div style="font-size:12px;font-weight:700;color:var(--text-0)">${p['Title']||'—'}</div>
-              <div style="font-size:10px;color:#fbbf24;margin-top:2px">🏢 ${p['VendorName']||'Vendor'} ${p['Department']==='VENDOR_ENG'?'· +ENG':''}</div>
+              <div style="font-size:12px;font-weight:700;color:var(--text-0)">${escHtml(p['Title']||'—')}</div>
+              <div style="font-size:10px;color:#fbbf24;margin-top:2px">🏢 ${escHtml(p['VendorName']||'Vendor')} ${p['Department']==='VENDOR_ENG'?'· +ENG':''}</div>
             </div>
             <span style="font-size:10px;font-weight:700;color:${stColor}">${st}</span>
           </div>
@@ -5877,12 +5920,12 @@ function _renderProjectAnalytics() {
         const pid = p['ProjectID'] || '';
         return `<div class="ana-row" onclick="showPage('projects')" style="cursor:pointer">
           <div style="flex:1;min-width:0">
-            <div class="ana-name" style="font-size:12px">${icon} ${p['Title'] || '—'}</div>
-            <div class="ana-sub">${pid} · ${p['Department']||''} · Target: ${fmtDate(p['TargetDate'])}</div>
+            <div class="ana-name" style="font-size:12px">${icon} ${escHtml(p['Title'] || '—')}</div>
+            <div class="ana-sub">${pid} · ${escHtml(p['Department']||'')} · Target: ${fmtDate(p['TargetDate'])}</div>
           </div>
           <div style="text-align:right;flex-shrink:0;margin-left:8px">
             <div style="font-size:11px;font-weight:700;color:${color}">${label}</div>
-            <div style="font-size:10px;color:var(--text-1)">${p['Status']||''}</div>
+            <div style="font-size:10px;color:var(--text-1)">${escHtml(p['Status']||'')}</div>
           </div>
         </div>`;
       };
@@ -5922,7 +5965,7 @@ function _renderProjectAnalytics() {
         return `<div class="ana-row">
           <div class="ana-rank">${medals[i] || '#'+(i+1)}</div>
           <div style="flex:1;min-width:0">
-            <div class="ana-name">${r.name}</div>
+            <div class="ana-name">${escHtml(r.name)}</div>
             <div class="ana-sub">${r.done}/${r.total} task · ${r.projCount} project</div>
             <div style="height:4px;background:var(--bg-3);border-radius:2px;margin-top:5px">
               <div style="height:100%;width:${r.pct}%;background:${barColor};border-radius:2px;transition:width .4s"></div>
@@ -5987,6 +6030,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     startLiveTick();
     requestNotificationPermission();
     loadAiPredictive(); // load AI setelah data ready
+    const _initPage = _initialPageFromUrl(); if (_initPage) showPage(_initPage);
     showToast('info', `👋 Selamat datang, ${savedSession.user}!`, '');
   }
 
@@ -6141,8 +6185,8 @@ async function aiCategorize(text) {
   el.innerHTML = `<div class="ai-loading"><div class="ai-dots"><span></span><span></span><span></span></div>Menganalisis...</div>`;
   try {
     const data = await gasAiCat(text);
-    if (data?.error) { el.innerHTML = `<span style="color:var(--accent-amber)">⚠️ ${data.error}</span>`; return; }
-    el.innerHTML = `Saran: <strong>${data.category}</strong> · <strong>${data.priority}</strong> · Est: <strong>${data.estimatedHours}h</strong><br><span class="text-xs">${data.reason}</span>`;
+    if (data?.error) { el.innerHTML = `<span style="color:var(--accent-amber)">⚠️ ${escHtml(data.error)}</span>`; return; }
+    el.innerHTML = `Saran: <strong>${escHtml(data.category)}</strong> · <strong>${escHtml(data.priority)}</strong> · Est: <strong>${escHtml(data.estimatedHours)}h</strong><br><span class="text-xs">${escHtml(data.reason)}</span>`;
     if (data.category) { $id('f-category').value = data.category; showRecommendationInForm(); }
     if (data.priority) $id('f-priority').value = data.priority;
   } catch { el.innerHTML = `<span class="text-muted">Gemini tidak tersedia — pilih kategori manual.</span>`; }
@@ -6195,17 +6239,17 @@ function renderPredictiveResult(el, data) {
         </div>
       </div>
       <div class="predict-bar"><div class="predict-fill" style="width:${data.overallHealthScore}%"></div></div>
-      <div class="predict-meta">${data.summary||''}</div>
+      <div class="predict-meta">${escHtml(data.summary||'')}</div>
     </div>` : '';
   el.innerHTML = scoreHtml + data.predictions.map(p=>`
     <div class="predict-card">
       <div class="predict-header">
-        <div class="predict-title">${p.item} — ${p.location}</div>
-        <div class="risk-level risk-${(p.risk||'').toLowerCase()}">${p.risk}</div>
+        <div class="predict-title">${escHtml(p.item)} — ${escHtml(p.location)}</div>
+        <div class="risk-level risk-${(p.risk||'').toLowerCase()}">${escHtml(p.risk)}</div>
       </div>
       <div class="predict-bar"><div class="predict-fill" style="width:${p.riskScore}%"></div></div>
-      <div class="predict-meta">Risk: <strong>${p.riskScore}%</strong> · ${p.count}x · Prediksi: <strong>${p.nextFailEstimate}</strong>
-        ${p.budgetEstimate?`<br>💰 ${p.budgetEstimate}`:''}${p.preventiveAction?`<br>💡 ${p.preventiveAction}`:''}
+      <div class="predict-meta">Risk: <strong>${p.riskScore}%</strong> · ${p.count}x · Prediksi: <strong>${escHtml(p.nextFailEstimate)}</strong>
+        ${p.budgetEstimate?`<br>💰 ${p.budgetEstimate}`:''}${p.preventiveAction?`<br>💡 ${escHtml(p.preventiveAction)}`:''}
       </div>
     </div>`).join('');
 }
@@ -6694,7 +6738,7 @@ function _renderProjectCards() {
         <div style="display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--text-1)">
           <span style="color:${isOverdue?'var(--accent-red)':'var(--text-1)'}">🗓 ${targetStr}</span>
           <div style="display:flex;gap:8px;align-items:center">
-            ${linked ? `<span style="color:var(--accent-cyan)">🔗 ${linked}</span>` : ''}
+            ${linked ? `<span style="color:var(--accent-cyan)">🔗 ${escHtml(linked)}</span>` : ''}
             <span style="color:var(--text-2)">Detail →</span>
           </div>
         </div>
@@ -6865,7 +6909,7 @@ function openProject(id) {
         style="display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--border);cursor:${canToggle?'pointer':'default'}"
         onclick="${canToggle ? `toggleProjectTask('${pid}','${tid}','${tStat}')` : ''}">
         <span style="font-size:16px;flex-shrink:0">${iconMap[tStat]||'⬜'}</span>
-        <span style="flex:1;font-size:13px;${isDone?'text-decoration:line-through;color:var(--text-2)':isBlocked?'color:var(--accent-red)':''}">${tTitle}</span>
+        <span style="flex:1;font-size:13px;${isDone?'text-decoration:line-through;color:var(--text-2)':isBlocked?'color:var(--accent-red)':''}">${escHtml(tTitle)}</span>
         <span style="font-size:10px;color:var(--text-2);flex-shrink:0">${tStat}</span>
         ${thumbHtml}
         ${photoBtn}
@@ -7891,7 +7935,7 @@ function showToast(type, title, msg) {
   const el = document.createElement('div');
   el.className = 'toast';
   el.style.setProperty('--toast-color', colors[type]||colors.info);
-  el.innerHTML = `<div class="toast-icon">${icons[type]}</div><div class="toast-body"><div class="toast-title">${title}</div><div class="toast-msg">${msg}</div></div>`;
+  el.innerHTML = `<div class="toast-icon">${icons[type]}</div><div class="toast-body"><div class="toast-title">${escHtml(title)}</div><div class="toast-msg">${escHtml(msg)}</div></div>`;
   $id('toast-container').appendChild(el);
   setTimeout(()=>{ el.classList.add('exit'); setTimeout(()=>el.remove(),300); }, 3500);
 }
