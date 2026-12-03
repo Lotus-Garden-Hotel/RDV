@@ -1672,25 +1672,25 @@ body::before {
           <button class="btn btn-secondary btn-sm" onclick="showPage('projects')">Lihat semua ↗</button>
         </div>
         <div class="metrics-grid" id="project-metrics-grid">
-          <div class="metric-card stagger-child" style="--metric-color:#8b5cf6" onclick="showPage('projects')" data-pfilter="PLANNING">
+          <div class="metric-card stagger-child" style="--metric-color:#8b5cf6" onclick="tapProjectMetric(this,'PLANNING')" data-pfilter="PLANNING">
             <div class="metric-value" id="m-prj-planning">0</div>
             <div class="metric-label">🗓 Planning</div>
             <div class="metric-icon" style="color:#8b5cf6">📋</div>
             <div id="m-prj-planning-dept" style="font-size:10px;color:#8b5cf6;margin-top:4px;line-height:1.4"></div>
           </div>
-          <div class="metric-card stagger-child" style="--metric-color:var(--accent-amber)" onclick="showPage('projects')" data-pfilter="ACTIVE">
+          <div class="metric-card stagger-child" style="--metric-color:var(--accent-amber)" onclick="tapProjectMetric(this,'ACTIVE')" data-pfilter="ACTIVE">
             <div class="metric-value" id="m-prj-active">0</div>
             <div class="metric-label">🟢 Active</div>
             <div class="metric-icon" style="color:var(--accent-amber)">⚙️</div>
             <div id="m-prj-active-dept" style="font-size:10px;color:var(--accent-amber);margin-top:4px;line-height:1.4"></div>
           </div>
-          <div class="metric-card stagger-child" style="--metric-color:var(--status-waiting)" onclick="showPage('projects')" data-pfilter="ON_HOLD">
+          <div class="metric-card stagger-child" style="--metric-color:var(--status-waiting)" onclick="tapProjectMetric(this,'ON_HOLD')" data-pfilter="ON_HOLD">
             <div class="metric-value" id="m-prj-onhold">0</div>
             <div class="metric-label">⏸ On Hold</div>
             <div class="metric-icon" style="color:var(--status-waiting)">⏸</div>
             <div id="m-prj-onhold-dept" style="font-size:10px;color:var(--status-waiting);margin-top:4px;line-height:1.4"></div>
           </div>
-          <div class="metric-card stagger-child" style="--metric-color:var(--accent-green)" onclick="showPage('projects')" data-pfilter="COMPLETED">
+          <div class="metric-card stagger-child" style="--metric-color:var(--accent-green)" onclick="tapProjectMetric(this,'COMPLETED')" data-pfilter="COMPLETED">
             <div class="metric-value" id="m-prj-completed">0</div>
             <div class="metric-label">✅ Completed</div>
             <div class="metric-icon" style="color:var(--accent-green)">✅</div>
@@ -3351,7 +3351,7 @@ const gasUpdateDef = (d) => {
 // ════════════════════════════════════════════════════
 const SESSION_KEY = 'rdv_session_v1';
 function saveSession() {
-  try { localStorage.setItem(SESSION_KEY, JSON.stringify({ user: STATE.user, role: STATE.role, token: STATE.token || null, savedAt: Date.now() })); } catch(e) {}
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify({ user: STATE.user, role: STATE.role, displayRole: STATE.displayRole || STATE.role, token: STATE.token || null, savedAt: Date.now() })); } catch(e) {}
 }
 function clearSession() { try { localStorage.removeItem(SESSION_KEY); } catch(e) {} }
 function restoreSession() {
@@ -3364,10 +3364,10 @@ function restoreSession() {
   } catch(e) { return false; }
 }
 function applySession(s) {
-  STATE.user = s.user; STATE.role = s.role; STATE.token = s.token || null;
+  STATE.user = s.user; STATE.role = s.role; STATE.displayRole = s.displayRole || s.role; STATE.token = s.token || null;
   $id('auth-screen').style.display = 'none';
   $id('app-shell').classList.add('visible');
-  $id('topbar-role').textContent = STATE.role;
+  $id('topbar-role').textContent = STATE.displayRole || STATE.role;
   $id('dash-greeting').textContent = `Halo, ${STATE.user} 👋`;
   document.querySelectorAll('.role-card').forEach(c => c.classList.toggle('active', c.dataset.role === STATE.role));
   $id('login-name').value = STATE.user;
@@ -3435,6 +3435,7 @@ async function doLogin() {
     let loginAllowed = false;
     let loginToken = null;
     let loginWarning = '';
+    let loginDisplayRole = role;
 
     try {
       // Timeout 15 detik — GAS cold start bisa 10-12 detik
@@ -3449,6 +3450,7 @@ async function doLogin() {
       }
       loginAllowed = true;
       if (vResult?.token) loginToken = vResult.token;
+      if (vResult?.userData?.Role) loginDisplayRole = String(vResult.userData.Role).toUpperCase();
       if (vResult?.warning) loginWarning = vResult.warning;
 
     } catch (gasErr) {
@@ -3465,6 +3467,7 @@ async function doLogin() {
     // ── Terapkan session ──
     STATE.user = name;
     STATE.role = role;
+    STATE.displayRole = loginDisplayRole;
     STATE.token = loginToken;
 
     $id('auth-screen').style.display  = 'none';
@@ -3472,7 +3475,7 @@ async function doLogin() {
 
     const roleEl  = $id('topbar-role');
     const greetEl = $id('dash-greeting');
-    if (roleEl)  roleEl.textContent  = role;
+    if (roleEl)  roleEl.textContent  = loginDisplayRole;
     if (greetEl) greetEl.textContent = `Halo, ${name} 👋`;
 
     updateNavForRole(role);
@@ -4353,9 +4356,8 @@ function tapMetric(card, filter) {
   card.appendChild(ripple);
   ripple.addEventListener('animationend', () => ripple.remove());
 
-  // Toggle: tap same card → reset to ALL
-  const isSame = STATE.activeFilter === filter && document.querySelector(`.metric-card[data-filter="${filter}"]`)?.classList.contains('metric-active');
-  const newFilter = isSame ? 'ALL' : filter;
+  // Dari dashboard: selalu terapkan filter kartu yang diketuk (tanpa toggle ke ALL)
+  const newFilter = filter;
 
   // Update metric-card active state
   document.querySelectorAll('.metric-card').forEach(c => c.classList.remove('metric-active'));
@@ -4377,6 +4379,15 @@ function tapMetric(card, filter) {
     const activeChip = document.querySelector(`.filter-chip[data-filter="${newFilter}"]`);
     activeChip?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
   });
+}
+
+// Tap kartu project di dashboard → filter status + navigate ke projects
+function tapProjectMetric(card, pfilter) {
+  STATE.projFilter = pfilter;
+  document.querySelectorAll('#proj-status-filter .filter-chip').forEach(c => {
+    c.classList.toggle('active', c.dataset.pfilter === pfilter);
+  });
+  showPage('projects');
 }
 
 function getStatusClass(s) {
