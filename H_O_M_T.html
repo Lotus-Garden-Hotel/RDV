@@ -2215,6 +2215,13 @@ body::before {
         <div class="filter-chip"        data-pfilter="COMPLETED" onclick="filterProjects(this)">✅ Completed</div>
       </div>
 
+      <!-- Filter Bulan Target -->
+      <div style="font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text-2);margin-bottom:6px;padding-left:2px">Bulan Target (Deadline)</div>
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:16px">
+        <input type="month" id="proj-month-filter" class="form-input" style="flex:1" onchange="filterProjMonth(this)">
+        <button class="btn btn-secondary btn-sm" type="button" onclick="clearProjMonth()">Semua bulan</button>
+      </div>
+
       <div id="project-list">
         <!-- diisi oleh renderProjectList() -->
       </div>
@@ -2725,7 +2732,7 @@ const CONFIG = {
 let STATE = {
   user: null, role: 'HK', token: null,
   defects: [], activeFilter: 'ALL', _areaFilter: 'ALL', _reportAreaType: 'ROOM',
-  projects: [], projFilter: 'ALL', projDeptFilter: 'ALL', currentProject: null,
+  projects: [], projFilter: 'ALL', projDeptFilter: 'ALL', projMonth: '', currentProject: null,
   currentDefect: null,
   isLoading: false,
   photoBeforeData: null,
@@ -6529,6 +6536,7 @@ const gasUpdateDefect = (d) => gasCall('updateDefect', d);
 // ── Project state ──
 STATE.projects       = [];
 STATE.projFilter     = 'ALL';
+STATE.projMonth      = '';
 
 // ── Status helpers ──
 function getProjStatusClass(s) {
@@ -6652,18 +6660,20 @@ function _renderProjectCards() {
   const lbl        = document.getElementById('proj-count-label');
   const statusF    = STATE.projFilter     || 'ALL';
   const deptF      = STATE.projDeptFilter || 'ALL';
+  const monthF     = STATE.projMonth      || '';
 
   const list = STATE.projects.filter(p => {
     const matchStatus = statusF === 'ALL' || p['Status']     === statusF;
     const matchDept   = deptF   === 'ALL' || p['Department'] === deptF;
-    return matchStatus && matchDept;
+    const matchMonth  = !monthF || _projMonthKey(p) === monthF;
+    return matchStatus && matchDept && matchMonth;
   });
 
   if (lbl) lbl.textContent = `${list.length} project`;
 
   if (!list.length) {
     el.innerHTML = `<div class="text-muted text-sm" style="text-align:center;padding:40px">
-      ${statusF === 'ALL' && deptF === 'ALL'
+      ${statusF === 'ALL' && deptF === 'ALL' && !monthF
         ? 'Belum ada project. Tap "+ Buat Project" untuk memulai.'
         : 'Tidak ada project dengan filter ini.'}
     </div>`;
@@ -6762,6 +6772,26 @@ function filterProjects(el) {
   document.querySelectorAll('#proj-status-filter .filter-chip').forEach(c => c.classList.remove('active'));
   el.classList.add('active');
   STATE.projFilter = el.dataset.pfilter;
+  _renderProjectCards();
+}
+
+// ── Filter by bulan TargetDate (deadline) ───────────────────
+function _projMonthKey(p) {
+  if (!p || !p['TargetDate']) return '';
+  const d = new Date(p['TargetDate']);
+  if (isNaN(d)) return '';
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+}
+
+function filterProjMonth(el) {
+  STATE.projMonth = el.value || '';
+  _renderProjectCards();
+}
+
+function clearProjMonth() {
+  STATE.projMonth = '';
+  const el = document.getElementById('proj-month-filter');
+  if (el) el.value = '';
   _renderProjectCards();
 }
 
