@@ -7644,7 +7644,11 @@ function exportExcel() {
   showToast('success', '📊 Excel diunduh', `${defects.length} defect · ${projects.length} project · 4 sheet`);
 }
 
-function exportPDF() {
+async function exportPDF() {
+  if (!window.jspdf) {
+    // jsPDF dimuat dari CDN (defer) — tunggu sampai siap sebelum menyerah.
+    for (let i = 0; i < 25 && !window.jspdf; i++) await new Promise(r => setTimeout(r, 200));
+  }
   if (!window.jspdf) { showToast('warn', 'jsPDF belum siap', 'Coba lagi sebentar'); return; }
   if (!STATE.defects.length) { showToast('warn', 'Tidak ada data', 'Belum ada defect untuk di-export'); return; }
 
@@ -7855,8 +7859,22 @@ function exportPDF() {
   }
 
   const filename = `RoomDefect_${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}_${String(now.getDate()).padStart(2,'0')}.pdf`;
-  doc.save(filename);
-  showToast('success', '📄 PDF diunduh', `${STATE.defects.length} defect + ${projects.length} project`);
+  // Di aplikasi Android (WebView), doc.save() mengandalkan klik <a download>
+  // blob yang tidak selalu tertangkap jembatan unduhan. Bila HomtNative
+  // tersedia, kirim blob PDF langsung ke native; browser biasa pakai doc.save().
+  if (window.HomtNative && typeof HomtNative.saveFile === 'function') {
+    const blob = doc.output('blob');
+    const fr = new FileReader();
+    fr.onload = () => {
+      HomtNative.saveFile(String(fr.result), filename, 'application/pdf');
+      showToast('success', '📄 PDF diunduh', `${STATE.defects.length} defect + ${projects.length} project`);
+    };
+    fr.onerror = () => showToast('error', 'Export gagal', 'Tidak dapat membaca file PDF');
+    fr.readAsDataURL(blob);
+  } else {
+    doc.save(filename);
+    showToast('success', '📄 PDF diunduh', `${STATE.defects.length} defect + ${projects.length} project`);
+  }
 }
 
 // ════════════════════════════════════════════════════
