@@ -907,6 +907,44 @@ body::before {
   .modal-actions .btn { min-height: 46px; }
 }
 
+/* ── TABLET (≥768px): layout lebih lega, grid lebih padat ── */
+@media (min-width: 768px) {
+  .main-content {
+    max-width: 1200px;
+    padding: 24px 32px;
+    padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px) + 24px);
+  }
+  .topbar { padding: 0 32px; }
+  .metrics-grid { grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  #proj-dept-dashboard { grid-template-columns: repeat(4, 1fr) !important; }
+  #dept-card-VENDOR { grid-column: auto !important; }
+  .defect-list { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .defect-list > div:only-child { grid-column: 1/-1; }
+  #project-list { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  #project-list > div:only-child { grid-column: 1/-1; }
+  .modal-backdrop { align-items: center; }
+  .modal {
+    border-radius: var(--radius-lg);
+    max-width: 640px;
+    max-height: calc(100dvh - 48px);
+  }
+  .bottom-nav {
+    left: 50%; right: auto;
+    transform: translateX(-50%);
+    width: min(680px, 94vw);
+    height: 64px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: 0;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+  }
+  .nav-item svg { width: 22px; height: 22px; }
+  .auth-card { max-width: 440px; }
+}
+@media (min-width: 1024px) {
+  .defect-list, #project-list { grid-template-columns: 1fr 1fr 1fr; }
+}
+
 .modal-handle {
   width: 36px;
   height: 4px;
