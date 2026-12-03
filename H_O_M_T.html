@@ -3127,7 +3127,7 @@ async function gasCall(action, payload = {}) {
 
       if (!json.success) {
         const _gerr = new Error(json.error || 'GAS error tidak diketahui');
-        if (String(json.error || '').indexOf('UNAUTHORIZED') === 0) _gerr._authExpired = true;
+        if (String(json.error || '').indexOf('UNAUTHORIZED') >= 0) _gerr._authExpired = true;
         throw _gerr;
       }
 
@@ -6028,14 +6028,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Sync visual role card dengan STATE.role default (HK)
   _syncRoleCard();
 
-  // ── Cek koneksi GAS
-  try { await gasCall('getMetrics', {}); STATE.gasAvailable = true; console.log('✅ GAS terhubung'); }
-  catch { STATE.gasAvailable = false; showToast('warn', 'Mode Offline', 'Menggunakan data lokal'); }
-
-  // ── Restore session
+  // ── Restore session dulu (agar token tersedia untuk cek koneksi)
   const savedSession = restoreSession();
   if (savedSession) {
     applySession(savedSession);
+    // ── Cek koneksi GAS (dengan token sesi)
+    try { await gasCall('getMetrics', {}); STATE.gasAvailable = true; console.log('✅ GAS terhubung'); }
+    catch (e) { if (!e._authExpired) { STATE.gasAvailable = false; showToast('warn', 'Mode Offline', 'Menggunakan data lokal'); } }
     await fetchAndRender();
     startPolling();
     startLiveTick();
