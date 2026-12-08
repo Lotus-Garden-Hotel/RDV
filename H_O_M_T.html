@@ -2700,6 +2700,7 @@ body::before {
 
       <!-- Milestone checklist -->
       <div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text-2);margin-bottom:8px">Milestone</div>
+      <div style="font-size:10px;color:var(--text-2);margin-bottom:6px">Foto per kamar: <b>B</b> = Before (sebelum) · <b>A</b> = After (sesudah) — ketuk hurufnya untuk upload, ketuk fotonya untuk melihat.</div>
       <div id="pm-tasks" style="margin-bottom:16px"></div>
 
       <!-- Notes -->
@@ -7073,29 +7074,34 @@ function openProject(id) {
       const tTitle   = t['Title']    || '';
       const tStat    = t['Status']   || 'TODO';
       const tPhoto   = t['PhotoURL'] || '';
+      const tBefore  = t['PhotoBeforeURL'] || '';
+      const tAfter   = t['PhotoAfterURL'] || tPhoto;
       const isDone   = tStat === 'DONE';
       const isBlocked = tStat === 'BLOCKED';
       const canToggle = (STATE.role === 'ENG' || STATE.role === 'HK' || STATE.role === 'SPV' || STATE.role === 'GM');
       const canPhoto  = (STATE.role === 'ENG' || STATE.role === 'HK' || STATE.role === 'SPV' || STATE.role === 'GM');
       const iconMap  = { TODO:'⬜', IN_PROGRESS:'🔄', DONE:'✅', BLOCKED:'🚫' };
 
-      // Thumbnail foto jika sudah ada
-      const thumbHtml = tPhoto
-        ? `<div id="task-thumb-${tid}"
-            onclick="event.stopPropagation();openTaskPhotoLightbox('${tPhoto}','${tTitle.replace(/'/g,"\\'")}');"
-            style="width:36px;height:36px;border-radius:6px;overflow:hidden;flex-shrink:0;cursor:zoom-in;border:1px solid var(--border-active)">
-            <div data-task-thumb="${tPhoto}" style="width:100%;height:100%;background:var(--bg-3);display:flex;align-items:center;justify-content:center;font-size:14px">📷</div>
-           </div>`
-        : `<div id="task-thumb-${tid}" style="width:36px;height:36px;flex-shrink:0"></div>`;
-
-      // Tombol upload foto
-      const photoBtn = canPhoto
-        ? `<button onclick="event.stopPropagation();uploadTaskPhoto('${pid}','${tid}');"
-            title="${tPhoto ? 'Ganti foto progress' : 'Upload foto progress'}"
-            style="background:${tPhoto ? 'rgba(16,185,129,0.12)' : 'rgba(255,255,255,0.05)'};border:1px solid ${tPhoto ? 'rgba(16,185,129,0.3)' : 'var(--border)'};border-radius:6px;color:${tPhoto ? 'var(--accent-green)' : 'var(--text-2)'};font-size:13px;width:28px;height:28px;cursor:pointer;flex-shrink:0;display:flex;align-items:center;justify-content:center">
-            ${tPhoto ? '✅' : '📷'}
-           </button>`
-        : '';
+      // Satu grup foto (Before / After): thumbnail 30px + tombol huruf B/A
+      const photoGroup = (kind, url, label) => {
+        const has = !!url;
+        const thumb = has
+          ? `<div id="task-thumb-${kind}-${tid}"
+              onclick="event.stopPropagation();openTaskPhotoLightbox('${url}','${tTitle.replace(/'/g,"\\'")}','${kind}');"
+              style="width:30px;height:30px;border-radius:6px;overflow:hidden;flex-shrink:0;cursor:zoom-in;border:1px solid var(--border-active)">
+              <div data-task-thumb="${url}" style="width:100%;height:100%;background:var(--bg-3);display:flex;align-items:center;justify-content:center;font-size:13px">📷</div>
+             </div>`
+          : `<div id="task-thumb-${kind}-${tid}" style="width:30px;height:30px;flex-shrink:0"></div>`;
+        const btn = canPhoto
+          ? `<button id="task-photobtn-${kind}-${tid}" onclick="event.stopPropagation();uploadTaskPhoto('${pid}','${tid}','${kind}');"
+              title="${has ? 'Ganti foto ' + label : 'Upload foto ' + label}"
+              style="background:${has ? 'rgba(16,185,129,0.12)' : 'rgba(255,255,255,0.05)'};border:1px solid ${has ? 'rgba(16,185,129,0.3)' : 'var(--border)'};border-radius:6px;color:${has ? 'var(--accent-green)' : 'var(--text-2)'};font-size:11px;font-weight:700;width:24px;height:24px;cursor:pointer;flex-shrink:0;display:flex;align-items:center;justify-content:center">
+              ${has ? '✅' : kind === 'before' ? 'B' : 'A'}
+             </button>`
+          : '';
+        return `<span style="display:flex;align-items:center;gap:4px;flex-shrink:0" title="Foto ${label}">${thumb}${btn}</span>`;
+      };
+      const photoHtml = photoGroup('before', tBefore, 'Before (sebelum)') + photoGroup('after', tAfter, 'After (sesudah)');
 
       return `<div class="checklist-item" id="task-row-${tid}"
         style="display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--border);cursor:${canToggle?'pointer':'default'}"
@@ -7103,8 +7109,7 @@ function openProject(id) {
         <span style="font-size:16px;flex-shrink:0">${iconMap[tStat]||'⬜'}</span>
         <span style="flex:1;font-size:13px;${isDone?'text-decoration:line-through;color:var(--text-2)':isBlocked?'color:var(--accent-red)':''}">${escHtml(tTitle)}</span>
         <span style="font-size:10px;color:var(--text-2);flex-shrink:0">${tStat}</span>
-        ${thumbHtml}
-        ${photoBtn}
+        ${photoHtml}
       </div>`;
     }).join('');
 
@@ -7356,8 +7361,8 @@ async function executeDeleteProject() {
 // State sementara untuk upload yang sedang berlangsung
 let _taskPhotoCtx = { pid: null, taskId: null };
 
-function uploadTaskPhoto(pid, taskId) {
-  _taskPhotoCtx = { pid, taskId };
+function uploadTaskPhoto(pid, taskId, kind) {
+  _taskPhotoCtx = { pid, taskId, kind: kind || 'after' };
   const input = document.getElementById('f-task-photo');
   if (input) { input.value = ''; input.click(); }
 }
@@ -7365,7 +7370,8 @@ function uploadTaskPhoto(pid, taskId) {
 async function handleTaskPhotoUpload(input) {
   const file = (input.files && input.files[0]) ? input.files[0] : null;
   if (!file) return;
-  const { pid, taskId } = _taskPhotoCtx;
+  const { pid, taskId, kind } = _taskPhotoCtx;
+  const photoKind = (kind === 'before') ? 'before' : 'after';
   if (!taskId) return;
 
   showToast('info', '⏳ Mengompres foto...', `${Math.round(file.size/1024)} KB`);
@@ -7383,13 +7389,13 @@ async function handleTaskPhotoUpload(input) {
       sizeKB:     result.sizeKB,
       width:      result.width,
       height:     result.height,
-      slot:       'progress',
+      slot:       photoKind,
       taskId:     taskId,
       defectId:   null,       // bukan foto defect
       room:       pid,        // pakai ProjectID sebagai room context
       category:   'Task',
       uploadedBy: `${STATE.user} (${STATE.role})`,
-      notes:      `Task: ${taskId}`,
+      notes:      `Task: ${taskId} [${photoKind}]`,
     });
 
     if (!saveResult?.driveUrl && !saveResult?.photoId) {
@@ -7402,7 +7408,7 @@ async function handleTaskPhotoUpload(input) {
     const p = STATE.projects.find(x => x['ProjectID'] === pid);
     if (p) {
       const task = (p['_tasks'] || []).find(t => t['TaskID'] === taskId);
-      if (task) task['PhotoURL'] = photoUrl;
+      if (task) task[photoKind === 'before' ? 'PhotoBeforeURL' : 'PhotoAfterURL'] = photoUrl;
     }
 
     // ── Cache base64 lokal agar preview langsung instan tanpa fetch ──
@@ -7411,12 +7417,12 @@ async function handleTaskPhotoUpload(input) {
     }
 
     // ── Update thumbnail di baris task secara langsung ──
-    const thumbWrap = document.getElementById(`task-thumb-${taskId}`);
+    const thumbWrap = document.getElementById(`task-thumb-${photoKind}-${taskId}`);
     if (thumbWrap) {
       thumbWrap.style.cssText = 'width:36px;height:36px;border-radius:6px;overflow:hidden;flex-shrink:0;cursor:zoom-in;border:1px solid var(--border-active)';
       thumbWrap.onclick = (e) => {
         e.stopPropagation();
-        openTaskPhotoLightbox(photoUrl, taskId);
+        openTaskPhotoLightbox(photoUrl, taskId, photoKind);
       };
       const img = document.createElement('img');
       img.src = result.compressed; // tampil instan dari base64 lokal
@@ -7425,18 +7431,18 @@ async function handleTaskPhotoUpload(input) {
       thumbWrap.appendChild(img);
     }
 
-    // ── Update tombol 📷 jadi ✅ ──
-    const photoBtn = thumbWrap?.nextElementSibling;
-    if (photoBtn && photoBtn.tagName === 'BUTTON') {
+    // ── Update tombol B/A jadi ✅ ──
+    const photoBtn = document.getElementById(`task-photobtn-${photoKind}-${taskId}`);
+    if (photoBtn) {
       photoBtn.style.background = 'rgba(16,185,129,0.12)';
       photoBtn.style.borderColor = 'rgba(16,185,129,0.3)';
       photoBtn.style.color = 'var(--accent-green)';
       photoBtn.textContent = '✅';
-      photoBtn.title = 'Ganti foto progress';
-      photoBtn.onclick = (e) => { e.stopPropagation(); uploadTaskPhoto(pid, taskId); };
+      photoBtn.title = `Ganti foto ${photoKind === 'before' ? 'Before' : 'After'}`;
+      photoBtn.onclick = (e) => { e.stopPropagation(); uploadTaskPhoto(pid, taskId, photoKind); };
     }
 
-    showToast('success', '✅ Foto tersimpan', `${result.sizeKB} KB · ${taskId}`);
+    showToast('success', `✅ Foto ${photoKind === 'before' ? 'Before' : 'After'} tersimpan`, `${result.sizeKB} KB · ${taskId}`);
 
   } catch (err) {
     showToast('error', 'Upload foto gagal', err.message);
@@ -7444,10 +7450,10 @@ async function handleTaskPhotoUpload(input) {
 }
 
 // Buka lightbox untuk foto task — reuse infrastruktur lightbox Defect
-function openTaskPhotoLightbox(photoUrl, taskTitle) {
+function openTaskPhotoLightbox(photoUrl, taskTitle, kind) {
   if (!photoUrl) return;
   // Panggil openLightbox dengan satu gambar, tanpa defect context
-  LB.images  = [{ src: driveImgUrl(photoUrl), label: 'PROGRESS' }];
+  LB.images  = [{ src: driveImgUrl(photoUrl), label: kind === 'before' ? 'BEFORE' : kind === 'after' ? 'AFTER' : 'PROGRESS' }];
   LB.defect  = null;
   LB.current = 0;
   lbLoad(0);
