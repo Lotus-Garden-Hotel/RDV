@@ -1734,6 +1734,7 @@ body::before {
             <div class="metric-label">✅ Completed</div>
             <div class="metric-icon" style="color:var(--accent-green)">✅</div>
             <div id="m-prj-completed-dept" style="font-size:10px;color:var(--accent-green);margin-top:4px;line-height:1.4"></div>
+            <div id="m-prj-completed-month" style="font-size:10px;color:var(--text-2);margin-top:1px"></div>
           </div>
         </div>
         <!-- Project overdue mini alert -->
@@ -2262,7 +2263,7 @@ body::before {
       </div>
 
       <!-- Filter Bulan Target -->
-      <div style="font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text-2);margin-bottom:6px;padding-left:2px">Bulan Target (Deadline)</div>
+      <div style="font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text-2);margin-bottom:6px;padding-left:2px">Bulan (History)</div>
       <div style="display:flex;gap:8px;align-items:center;margin-bottom:16px">
         <input type="month" id="proj-month-filter" class="form-input" style="flex:1" onchange="filterProjMonth(this)">
         <button class="btn btn-secondary btn-sm" type="button" onclick="clearProjMonth()">Semua bulan</button>
@@ -3575,6 +3576,9 @@ function doLogout() {
   STATE.defectMonth = '';
   const mInput = document.getElementById('defect-month-filter');
   if (mInput) mInput.value = '';
+  STATE.projMonth = '';
+  const pmInput = document.getElementById('proj-month-filter');
+  if (pmInput) pmInput.value = '';
   STATE.photoBeforeData = null; STATE.photoAfterData = null;
   STATE.lastDefectSnapshot = ''; STATE.badgeCount = 0;
   // Reset role card visual ke HK
@@ -4021,8 +4025,14 @@ function _renderDashboardProjectMetrics() {
     else titleEl.textContent = '📋 Projects';
   }
 
+  const curMonth = _monthKey(Date.now());
   const prjCounts = { PLANNING:0, ACTIVE:0, ON_HOLD:0, COMPLETED:0 };
-  visibleProjects.forEach(p => { if (prjCounts[p['Status']] !== undefined) prjCounts[p['Status']]++; });
+  visibleProjects.forEach(p => {
+    if (prjCounts[p['Status']] === undefined) return;
+    // COMPLETED = selesai di bulan berjalan saja (History lewat filter bulan)
+    if (p['Status'] === 'COMPLETED' && _projMonthKey(p) !== curMonth) return;
+    prjCounts[p['Status']]++;
+  });
 
   const setEl = (id, val) => { const e = document.getElementById(id); if (e) e.textContent = val; };
   setEl('m-prj-planning',  prjCounts.PLANNING);
@@ -4041,8 +4051,14 @@ function _renderDashboardProjectMetrics() {
     const el = document.getElementById(elId);
     if (!el) return;
     // HK/ENG tidak perlu dept breakdown (mereka sudah difilter per dept)
-    el.textContent = canCreate ? _projDeptBreakdown(visibleProjects, status) : '';
+    // Breakdown COMPLETED ikut bulan berjalan agar cocok dengan angka kartu
+    const list = status === 'COMPLETED'
+      ? visibleProjects.filter(p => p['Status'] === 'COMPLETED' && _projMonthKey(p) === curMonth)
+      : visibleProjects;
+    el.textContent = canCreate ? _projDeptBreakdown(list, status) : '';
   });
+  const prjMonthEl = document.getElementById('m-prj-completed-month');
+  if (prjMonthEl) prjMonthEl.textContent = 'Bulan berjalan: ' + _monthLabel(curMonth);
 
   // Project overdue banner
   const now = Date.now();
@@ -4502,6 +4518,16 @@ function tapMetric(card, filter) {
 // Tap kartu project di dashboard → filter status + navigate ke projects
 function tapProjectMetric(card, pfilter) {
   STATE.projFilter = pfilter;
+  // Sinkron filter bulan: kartu Completed menampilkan bulan berjalan,
+  // kartu lain menampilkan total semua waktu -> bulan direset.
+  const mInput = document.getElementById('proj-month-filter');
+  if (pfilter === 'COMPLETED') {
+    STATE.projMonth = _monthKey(Date.now());
+    if (mInput) mInput.value = STATE.projMonth;
+  } else {
+    STATE.projMonth = '';
+    if (mInput) mInput.value = '';
+  }
   document.querySelectorAll('#proj-status-filter .filter-chip').forEach(c => {
     c.classList.toggle('active', c.dataset.pfilter === pfilter);
   });
@@ -6786,7 +6812,7 @@ function _renderProjectCards() {
     el.innerHTML = `<div class="text-muted text-sm" style="text-align:center;padding:40px">
       ${statusF === 'ALL' && deptF === 'ALL' && !monthF
         ? 'Belum ada project. Tap "+ Buat Project" untuk memulai.'
-        : 'Tidak ada project dengan filter ini.'}
+        : (monthF ? `Tidak ada project untuk bulan ${_monthLabel(monthF)}.` : 'Tidak ada project dengan filter ini.')}
     </div>`;
     return;
   }
@@ -6887,9 +6913,16 @@ function filterProjects(el) {
 }
 
 // ── Filter by bulan TargetDate (deadline) ───────────────────
+// ── Filter by bulan (History): Completed pakai tanggal selesai
+//    (CompletedAt), project lain pakai TargetDate (deadline).
+//    Fallback berantai untuk data lama: CompletedAt -> TargetDate -> StartDate.
 function _projMonthKey(p) {
-  if (!p || !p['TargetDate']) return '';
-  const d = new Date(p['TargetDate']);
+  if (!p) return '';
+  const raw = p['Status'] === 'COMPLETED'
+    ? (p['CompletedAt'] || p['TargetDate'] || p['StartDate'])
+    : (p['TargetDate'] || p['StartDate']);
+  if (!raw) return '';
+  const d = new Date(raw);
   if (isNaN(d)) return '';
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
 }
