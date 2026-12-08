@@ -6842,6 +6842,12 @@ function _renderProjectCards() {
     const targetStr  = targetDate
       ? new Date(targetDate).toLocaleDateString('id-ID', { day:'numeric', month:'short', year:'numeric' })
       : '—';
+    // Kartu COMPLETED menampilkan tanggal selesai, bukan TargetDate,
+    // supaya penempatan di filter bulan History langsung masuk akal.
+    const completedRaw = p['CompletedAt'] || targetDate;
+    const completedStr = completedRaw
+      ? new Date(completedRaw).toLocaleDateString('id-ID', { day:'numeric', month:'short', year:'numeric' })
+      : '—';
 
     // Cek overdue
     const isOverdue  = targetDate && status !== 'COMPLETED'
@@ -6893,7 +6899,9 @@ function _renderProjectCards() {
         </div>` : `<div style="font-size:11px;color:var(--text-2);margin-bottom:8px">Belum ada milestone</div>`}
 
         <div style="display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--text-1)">
-          <span style="color:${isOverdue?'var(--accent-red)':'var(--text-1)'}">🗓 ${targetStr}</span>
+          ${status === 'COMPLETED'
+            ? `<span style="color:var(--accent-green)">✅ Selesai: ${completedStr}</span>`
+            : `<span style="color:${isOverdue?'var(--accent-red)':'var(--text-1)'}">🗓 ${targetStr}</span>`}
           <div style="display:flex;gap:8px;align-items:center">
             ${linked ? `<span style="color:var(--accent-cyan)">🔗 ${escHtml(linked)}</span>` : ''}
             <span style="color:var(--text-2)">Detail →</span>
