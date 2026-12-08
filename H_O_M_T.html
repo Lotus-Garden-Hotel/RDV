@@ -1684,6 +1684,7 @@ body::before {
           <div class="metric-label">Completed</div>
           <div class="metric-icon">✅</div>
           <div id="m-closed-dept" style="font-size:10px;color:var(--accent-green);margin-top:3px;opacity:.8"></div>
+          <div id="m-closed-month" style="font-size:10px;color:var(--text-2);margin-top:1px"></div>
           <div class="metric-tap-hint">Lihat ↗</div>
         </div>
         <!-- WAITING_MATERIAL metric — full width, purple -->
@@ -1865,6 +1866,13 @@ body::before {
           onclick="filterByAreaType('PUBLIC')" style="font-size:11px;padding:4px 10px">
           🏢 Area Umum
         </div>
+      </div>
+
+      <!-- Filter bulan (History) -->
+      <div style="font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text-2);margin-bottom:6px;padding-left:2px">Bulan (History)</div>
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:16px">
+        <input type="month" id="defect-month-filter" class="form-input" style="flex:1" onchange="filterDefectMonth(this)">
+        <button class="btn btn-secondary btn-sm" type="button" onclick="clearDefectMonth()">Semua bulan</button>
       </div>
 
       <div class="defect-list" id="defect-list">
@@ -2769,7 +2777,7 @@ const CONFIG = {
 // ════════════════════════════════════════════════════
 let STATE = {
   user: null, role: 'HK', token: null,
-  defects: [], activeFilter: 'ALL', _areaFilter: 'ALL', _reportAreaType: 'ROOM',
+  defects: [], activeFilter: 'ALL', defectMonth: '', _areaFilter: 'ALL', _reportAreaType: 'ROOM',
   projects: [], projFilter: 'ALL', projDeptFilter: 'ALL', projMonth: '', currentProject: null,
   currentDefect: null,
   isLoading: false,
@@ -3564,6 +3572,9 @@ function doLogout() {
   $id('auth-screen').style.display = 'flex';
   STATE.user = null; STATE.role = 'HK'; STATE.token = null;
   STATE.defects = []; STATE.projects = [];
+  STATE.defectMonth = '';
+  const mInput = document.getElementById('defect-month-filter');
+  if (mInput) mInput.value = '';
   STATE.photoBeforeData = null; STATE.photoAfterData = null;
   STATE.lastDefectSnapshot = ''; STATE.badgeCount = 0;
   // Reset role card visual ke HK
@@ -3878,9 +3889,37 @@ function _projDeptBreakdown(projects, status) {
   return parts.join(' · ');
 }
 
+// ── Bulan berjalan / History: kunci "YYYY-MM" lokal ────────────────
+function _monthKey(ts) {
+  const dt = new Date(ts);
+  return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0');
+}
+function _monthLabel(key) {
+  if (!key) return '';
+  const parts = key.split('-');
+  if (parts.length !== 2) return key;
+  return new Date(Number(parts[0]), Number(parts[1]) - 1, 1)
+    .toLocaleDateString('id-ID', { month: 'short', year: 'numeric' });
+}
+// Tanggal acuan defect untuk filter bulan: Closed/Resolved pakai tanggal
+// selesai (closedAt/resolvedAt), sisanya tanggal lapor (createdAt).
+// Fallback berantai untuk data lama yang belum punya ClosedAt.
+function _defectMonthKey(d) {
+  const ts = (d.status === 'CLOSED' || d.status === 'RESOLVED')
+    ? (d.closedAt || d.resolvedAt || d.createdAt)
+    : d.createdAt;
+  return ts ? _monthKey(ts) : '';
+}
+
 function renderDashboard() {
+  const curMonth = _monthKey(Date.now());
   const counts = { OPEN:0, IN_PROGRESS:0, WAITING_MATERIAL:0, RESOLVED:0, CLOSED:0 };
-  STATE.defects.forEach(d => { if (counts[d.status] !== undefined) counts[d.status]++; });
+  STATE.defects.forEach(d => {
+    if (counts[d.status] === undefined) return;
+    // COMPLETED = CLOSED di bulan berjalan saja (History lewat filter bulan)
+    if (d.status === 'CLOSED' && _defectMonthKey(d) !== curMonth) return;
+    counts[d.status]++;
+  });
   document.getElementById('m-open').textContent    = counts.OPEN;
   document.getElementById('m-inprog').textContent  = counts.IN_PROGRESS;
   document.getElementById('m-resolved').textContent= counts.RESOLVED;
@@ -3895,8 +3934,15 @@ function renderDashboard() {
   ];
   deptCards.forEach(([elId, status]) => {
     const el = document.getElementById(elId);
-    if (el) el.textContent = _deptBreakdown(STATE.defects, status);
+    if (!el) return;
+    // Breakdown CLOSED ikut bulan berjalan agar cocok dengan angka kartu
+    const list = status === 'CLOSED'
+      ? STATE.defects.filter(d => d.status === 'CLOSED' && _defectMonthKey(d) === curMonth)
+      : STATE.defects;
+    el.textContent = _deptBreakdown(list, status);
   });
+  const mMonth = document.getElementById('m-closed-month');
+  if (mMonth) mMonth.textContent = 'Bulan berjalan: ' + _monthLabel(curMonth);
 
   // ── WAITING_MATERIAL card — tampil hanya jika ada ──
   const wCard = document.getElementById('m-waiting-card');
@@ -4268,14 +4314,19 @@ function renderEngPersonalStats() {
 function renderDefectList() {
   const filter     = STATE.activeFilter;
   const areaFilter = STATE._areaFilter || 'ALL'; // 'ALL' | 'ROOM' | 'PUBLIC'
+  const monthFilter = STATE.defectMonth || '';
   const list = STATE.defects.filter(d => {
     if (filter !== 'ALL' && d.status !== filter) return false;
     if (areaFilter !== 'ALL' && d.areaType !== areaFilter) return false;
+    if (monthFilter && _defectMonthKey(d) !== monthFilter) return false;
     return true;
   });
   const el = document.getElementById('defect-list');
   if (!list.length) {
-    el.innerHTML = `<div class="text-muted text-sm" style="text-align:center;padding:40px">Tidak ada defect.</div>`;
+    const msg = monthFilter
+      ? `Tidak ada defect untuk bulan ${_monthLabel(monthFilter)}.`
+      : 'Tidak ada defect.';
+    el.innerHTML = `<div class="text-muted text-sm" style="text-align:center;padding:40px">${msg}</div>`;
     return;
   }
   const colorMap = {
@@ -4390,6 +4441,18 @@ function filterByAreaType(areaType) {
   renderDefectList();
 }
 
+function filterDefectMonth(el) {
+  STATE.defectMonth = el.value || '';
+  renderDefectList();
+}
+
+function clearDefectMonth() {
+  STATE.defectMonth = '';
+  const el = document.getElementById('defect-month-filter');
+  if (el) el.value = '';
+  renderDefectList();
+}
+
 // Tap metric card on dashboard → filter + navigate to defects tab
 function tapMetric(card, filter) {
   // Ripple effect
@@ -4414,6 +4477,16 @@ function tapMetric(card, filter) {
   });
 
   STATE.activeFilter = newFilter;
+  // Sinkron filter bulan: kartu COMPLETED menampilkan bulan berjalan,
+  // kartu lain menampilkan total semua waktu -> bulan direset.
+  const mInput = document.getElementById('defect-month-filter');
+  if (newFilter === 'CLOSED') {
+    STATE.defectMonth = _monthKey(Date.now());
+    if (mInput) mInput.value = STATE.defectMonth;
+  } else {
+    STATE.defectMonth = '';
+    if (mInput) mInput.value = '';
+  }
   renderDefectList();
 
   // Navigate to defects page with smooth transition
