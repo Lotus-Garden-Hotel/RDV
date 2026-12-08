@@ -2702,6 +2702,12 @@ body::before {
       <div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text-2);margin-bottom:8px">Milestone</div>
       <div style="font-size:10px;color:var(--text-2);margin-bottom:6px">Foto per kamar: <b>B</b> = Before (sebelum) · <b>A</b> = After (sesudah) — ketuk hurufnya untuk upload, ketuk fotonya untuk melihat.</div>
       <div id="pm-tasks" style="margin-bottom:16px"></div>
+      <div id="pm-add-task" style="display:none;gap:8px;margin-bottom:16px">
+        <input id="pm-new-task" class="form-input" style="flex:1;font-size:13px" maxlength="120"
+          placeholder="Tambah milestone — mis. Kamar 101 (Superior)"
+          onkeydown="if(event.key==='Enter')addProjectTask()">
+        <button class="btn btn-primary btn-sm" style="flex-shrink:0" onclick="addProjectTask()">+ Tambah</button>
+      </div>
 
       <!-- Notes -->
       <div id="pm-notes-wrap" style="display:none;background:var(--bg-2);border-radius:var(--radius-sm);padding:10px 12px;margin-bottom:14px;font-size:12px;color:var(--text-1)"></div>
@@ -6999,6 +7005,8 @@ function openProject(id) {
   const delBtn    = document.getElementById('pm-delete-btn');
   if (editBtn)  editBtn.style.display  = canManage && status !== 'COMPLETED' ? '' : 'none';
   if (delBtn)   delBtn.style.display   = canManage ? '' : 'none';
+  const addTaskRow = document.getElementById('pm-add-task');
+  if (addTaskRow) addTaskRow.style.display = canManage && status !== 'COMPLETED' ? 'flex' : 'none';
 
   // Reset edit panel & delete confirm
   const editPanel  = document.getElementById('pm-edit-panel');
@@ -7464,6 +7472,34 @@ function openTaskPhotoLightbox(photoUrl, taskTitle, kind) {
   document.body.style.overflow = 'hidden';
   lbRenderDots();
   lbUpdateNav();
+}
+
+// ── Tambah milestone ke project yang sudah ada (SPV/GM) ───────
+async function addProjectTask() {
+  const pid = typeof STATE.currentProject === 'string' ? STATE.currentProject : '';
+  const inp = document.getElementById('pm-new-task');
+  const title = (inp?.value || '').trim();
+  if (!pid) return;
+  if (!title) {
+    showToast('warn', 'Isi nama milestone dulu', 'Mis. Kamar 101 (Superior)');
+    inp?.focus();
+    return;
+  }
+  try {
+    const result = await gasCall('addProjectTask', { projectId: pid, title });
+    if (result?.error) throw new Error(result.error);
+    const p = STATE.projects.find(x => x['ProjectID'] === pid);
+    if (p && result?.task) {
+      p['_tasks'] = p['_tasks'] || [];
+      p['_tasks'].push(result.task);
+    }
+    if (inp) inp.value = '';
+    openProject(pid);
+    _renderProjectCards();
+    showToast('success', '✅ Milestone ditambah', title);
+  } catch(e) {
+    showToast('error', 'Gagal tambah milestone', e.message);
+  }
 }
 
 // ── Toggle milestone TODO↔DONE ──────────────────────────────
