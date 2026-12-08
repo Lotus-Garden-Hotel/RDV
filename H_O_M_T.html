@@ -6661,6 +6661,7 @@ function toggleChecklistItem(defectId, idx) {
 const gasGetProjects    = (f) => gasCall('getProjects',   f || {});
 const gasAddProject     = (d) => gasCall('addProject',    d);
 const gasUpdateProject  = (d) => gasCall('updateProject', d);
+const gasUpdateTaskStatus = (d) => gasCall('updateTaskStatus', d);
 
 /**
  * Update satu atau beberapa field defect di Sheet_Defects.
@@ -6901,7 +6902,7 @@ function _renderProjectCards() {
 
         <div style="display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--text-1)">
           ${status === 'COMPLETED'
-            ? `<span style="color:var(--accent-green)">✅ Selesai: ${completedStr}</span>`
+            ? `<span style="color:var(--accent-green)">✅ Selesai: ${completedStr}${p['CompletedBy'] ? ' · ' + escHtml(p['CompletedBy']) : ''}</span>`
             : `<span style="color:${isOverdue?'var(--accent-red)':'var(--text-1)'}">🗓 ${targetStr}</span>`}
           <div style="display:flex;gap:8px;align-items:center">
             ${linked ? `<span style="color:var(--accent-cyan)">🔗 ${escHtml(linked)}</span>` : ''}
@@ -7073,6 +7074,7 @@ function openProject(id) {
       const tid      = t['TaskID']   || '';
       const tTitle   = t['Title']    || '';
       const tStat    = t['Status']   || 'TODO';
+      const tDoneBy  = t['DoneBy']    || '';
       const tPhoto   = t['PhotoURL'] || '';
       const tBefore  = t['PhotoBeforeURL'] || '';
       const tAfter   = t['PhotoAfterURL'] || tPhoto;
@@ -7109,6 +7111,7 @@ function openProject(id) {
         <span style="font-size:16px;flex-shrink:0">${iconMap[tStat]||'⬜'}</span>
         <span style="flex:1;font-size:13px;${isDone?'text-decoration:line-through;color:var(--text-2)':isBlocked?'color:var(--accent-red)':''}">${escHtml(tTitle)}</span>
         <span style="font-size:10px;color:var(--text-2);flex-shrink:0">${tStat}</span>
+        ${isDone && tDoneBy ? `<span style="font-size:10px;color:var(--text-2);flex-shrink:0">· ${escHtml(tDoneBy)}</span>` : ''}
         ${photoHtml}
       </div>`;
     }).join('');
@@ -7498,14 +7501,21 @@ async function toggleProjectTask(pid, taskId, currentStatus) {
     _renderProjectCards();
   }
 
-  // Kirim ke GAS (non-blocking)
+  // Kirim ke GAS via action khusus milestone (boleh untuk semua role
+  // pelaksana ENG/HK/SPV/GM — tidak lewat updateProject yang SPV/GM-only).
   try {
-    await gasUpdateProject({
-      id: pid, taskId, taskStatus: nextStatus,
-      updatedBy: `${STATE.user} (${STATE.role})`,
-    });
+    await gasUpdateTaskStatus({ projectId: pid, taskId, taskStatus: nextStatus });
   } catch(e) {
-    showToast('warn', 'Sync gagal', 'Data lokal berubah, akan retry saat online');
+    // Gagal sync: kembalikan STATE + tampilan ke status semula
+    // (jangan biarkan centang ✅ palsu yang hilang saat reload).
+    const p2 = STATE.projects.find(x => x['ProjectID'] === pid);
+    if (p2) {
+      const task2 = (p2['_tasks'] || []).find(t => t['TaskID'] === taskId);
+      if (task2) task2['Status'] = currentStatus;
+    }
+    _renderProjectCards();
+    openProject(pid);
+    showToast('error', 'Sync gagal', 'Centang milestone tidak tersimpan: ' + (e.message || ''));
   }
 }
 
@@ -7523,7 +7533,10 @@ async function changeProjectStatus(pid, newStatus) {
       updatedBy: `${STATE.user} (${STATE.role})`,
     });
     p['Status'] = newStatus;
-    if (newStatus === 'COMPLETED') p['CompletedAt'] = new Date().toISOString();
+    if (newStatus === 'COMPLETED') {
+      p['CompletedAt'] = new Date().toISOString();
+      p['CompletedBy'] = `${STATE.user} (${STATE.role})`;
+    }
     _renderProjectModalActions(p);
     _updateDeptDashboard();
     _renderProjectCards();
@@ -7761,7 +7774,7 @@ function exportExcel() {
     'Project ID','Judul','Deskripsi','Departemen',
     'Vendor','PIC Vendor','No. SPK','Est. Biaya (Rp)',
     'Prioritas','Status','Dibuat Oleh',
-    'Tgl Mulai','Target Selesai','Tgl Selesai Aktual',
+    'Tgl Mulai','Target Selesai','Tgl Selesai Aktual','Diselesaikan Oleh',
     'Total Milestone','Done Milestone','Progress %',
     'Defect Terhubung','Catatan',
   ];
@@ -7784,6 +7797,7 @@ function exportExcel() {
       fmtDtIso(p['StartDate']),
       fmtDtIso(p['TargetDate']),
       fmtDtIso(p['CompletedAt']),
+      p['CompletedBy']||'-',
       tasks.length,
       done,
       pct,
