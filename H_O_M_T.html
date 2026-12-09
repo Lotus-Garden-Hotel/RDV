@@ -7083,7 +7083,7 @@ function openProject(id) {
   } else {
     tasksEl.innerHTML = tasks.map(t => {
       const tid      = t['TaskID']   || '';
-      const tTitle   = t['Title']    || '';
+      const tTitle   = (STATE.localTaskTitles || {})[tid] || t['Title'] || '';
       const tStat    = t['Status']   || 'TODO';
       const tDoneBy  = t['DoneBy']    || '';
       const tPhoto   = t['PhotoURL'] || '';
@@ -7504,7 +7504,9 @@ function _applyLocalTaskOverlays(projects) {
       .filter(x => x.projectId === p['ProjectID'] && !deleted.has(x.task['TaskID']))
       .forEach(x => {
         if (!p['_tasks'].some(t => t['TaskID'] === x.task['TaskID'])) {
-          p['_tasks'].push({ ...x.task });
+          const task = { ...x.task };
+          if (titles[task['TaskID']]) task['Title'] = titles[task['TaskID']];
+          p['_tasks'].push(task);
         }
       });
     p['_tasks'].sort((a, b) => (a['Order'] || 0) - (b['Order'] || 0));
@@ -7599,6 +7601,9 @@ async function saveProjectTaskTitle(pid, taskId) {
     const savedTitle = result?.task?.Title || title;
     STATE.localTaskTitles = STATE.localTaskTitles || {};
     STATE.localTaskTitles[taskId] = savedTitle;
+    (STATE.localAddedTasks || []).forEach(x => {
+      if (x.task['TaskID'] === taskId) x.task['Title'] = savedTitle;
+    });
     if (task) task['Title'] = savedTitle;
     openProject(pid);
     _renderProjectCards();
