@@ -2788,7 +2788,7 @@ let STATE = {
   user: null, role: 'HK', token: null,
   defects: [], activeFilter: 'ALL', defectMonth: '', _areaFilter: 'ALL', _reportAreaType: 'ROOM',
   projects: [], projFilter: 'ALL', projDeptFilter: 'ALL', projMonth: '', currentProject: null,
-  deletedTaskIds: [], deletingTaskIds: [],
+  deletedTaskIds: [], deletingTaskIds: [], localAddedTasks: [], localTaskTitles: {},
   currentDefect: null,
   isLoading: false,
   photoBeforeData: null,
@@ -3624,7 +3624,7 @@ async function fetchAndRender(toast = false) {
 
     // Process projects (non-fatal jika gagal)
     if (rawProjects.status === 'fulfilled' && Array.isArray(rawProjects.value)) {
-      STATE.projects = _applyDeletedTaskTombstones(rawProjects.value);
+      STATE.projects = _applyLocalTaskOverlays(rawProjects.value);
     }
 
     // ── DIFF DETECTION: cek perubahan sejak poll terakhir ──
@@ -6726,7 +6726,7 @@ async function renderProjectList() {
 
   try {
     const raw = await gasGetProjects();
-    STATE.projects = _applyDeletedTaskTombstones(raw || []);
+    STATE.projects = _applyLocalTaskOverlays(raw || []);
   } catch(e) {
     if (!STATE.projects.length) {
       el.innerHTML = `<div class="text-muted text-sm" style="text-align:center;padding:30px">Gagal memuat projects. Cek koneksi.</div>`;
@@ -7486,17 +7486,28 @@ function openTaskPhotoLightbox(photoUrl, taskTitle, kind) {
   lbUpdateNav();
 }
 
-// ── Tombstone milestone terhapus ───────────────────────────────
-// Respons getProjects yang dimulai sebelum penghapusan (polling/sinkronisasi)
-// bisa tiba sesudahnya dan membawa snapshot lama. Tombstone memastikan
-// milestone yang sudah terhapus di server tidak muncul lagi di tampilan.
-function _applyDeletedTaskTombstones(projects) {
+// ── Overlay lokal milestone tambah/edit/hapus ──────────────────
+// Respons getProjects dapat membawa snapshot sebelum perubahan terakhir
+// (polling yang dimulai lebih dulu / baca sesudah tulis yang belum konsisten).
+// Overlay memastikan hasil tambah/edit/hapus yang sudah dikonfirmasi server
+// tidak hilang atau hidup lagi hanya karena snapshot lama tiba belakangan.
+function _applyLocalTaskOverlays(projects) {
+  if (!Array.isArray(projects)) return projects;
   const deleted = new Set(STATE.deletedTaskIds || []);
-  if (!deleted.size || !Array.isArray(projects)) return projects;
+  const titles = STATE.localTaskTitles || {};
   projects.forEach(p => {
-    if (Array.isArray(p['_tasks'])) {
-      p['_tasks'] = p['_tasks'].filter(t => !deleted.has(t['TaskID']));
-    }
+    p['_tasks'] = (p['_tasks'] || []).filter(t => !deleted.has(t['TaskID']));
+    p['_tasks'].forEach(t => {
+      if (titles[t['TaskID']]) t['Title'] = titles[t['TaskID']];
+    });
+    (STATE.localAddedTasks || [])
+      .filter(x => x.projectId === p['ProjectID'] && !deleted.has(x.task['TaskID']))
+      .forEach(x => {
+        if (!p['_tasks'].some(t => t['TaskID'] === x.task['TaskID'])) {
+          p['_tasks'].push({ ...x.task });
+        }
+      });
+    p['_tasks'].sort((a, b) => (a['Order'] || 0) - (b['Order'] || 0));
   });
   return projects;
 }
@@ -7512,7 +7523,7 @@ function _markTaskDeleted(pid, taskId) {
 async function _syncProjectDetail(pid) {
   try {
     const raw = await gasGetProjects();
-    if (Array.isArray(raw)) STATE.projects = _applyDeletedTaskTombstones(raw);
+    if (Array.isArray(raw)) STATE.projects = _applyLocalTaskOverlays(raw);
   } catch(e) {
     console.warn('[syncProjectDetail] gagal, pakai data lokal:', e.message);
   }
@@ -7535,11 +7546,18 @@ async function addProjectTask() {
     const result = await gasCall('addProjectTask', { projectId: pid, title });
     if (result?.error) throw new Error(result.error);
     const p = STATE.projects.find(x => x['ProjectID'] === pid);
-    if (p && result?.task) {
-      p['_tasks'] = p['_tasks'] || [];
-      p['_tasks'].push(result.task);
+    if (result?.task) {
+      STATE.localAddedTasks = (STATE.localAddedTasks || [])
+        .filter(x => x.task['TaskID'] !== result.task['TaskID']);
+      STATE.localAddedTasks.push({ projectId: pid, task: { ...result.task } });
+      if (p && !(p['_tasks'] || []).some(t => t['TaskID'] === result.task['TaskID'])) {
+        p['_tasks'] = p['_tasks'] || [];
+        p['_tasks'].push(result.task);
+      }
     }
     if (inp) inp.value = '';
+    openProject(pid);
+    _renderProjectCards();
     await _syncProjectDetail(pid);
     showToast('success', '✅ Milestone ditambah', title);
   } catch(e) {
@@ -7578,7 +7596,12 @@ async function saveProjectTaskTitle(pid, taskId) {
     if (result?.error) throw new Error(result.error);
     const p = STATE.projects.find(x => x['ProjectID'] === pid);
     const task = (p?._tasks || []).find(t => t['TaskID'] === taskId);
-    if (task) task['Title'] = result?.task?.Title || title;
+    const savedTitle = result?.task?.Title || title;
+    STATE.localTaskTitles = STATE.localTaskTitles || {};
+    STATE.localTaskTitles[taskId] = savedTitle;
+    if (task) task['Title'] = savedTitle;
+    openProject(pid);
+    _renderProjectCards();
     await _syncProjectDetail(pid);
     showToast('success', '✅ Milestone diperbarui', title);
   } catch(e) {
