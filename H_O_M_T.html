@@ -3142,19 +3142,26 @@ function getMockDefects() {
 }
 
 // ── Konstanta koneksi ──
-const GAS_TIMEOUT_MS  = 15000;  // 15 detik per attempt
-const GAS_MAX_RETRY   = 3;      // maks 3 percobaan
-const GAS_RETRY_DELAY = [0, 2000, 5000]; // delay antar retry (ms)
+const GAS_TIMEOUT_MS  = 25000;  // GAS cold-start di HP bisa lambat
+const GAS_MAX_RETRY   = 3;      // maks 3 percobaan untuk action baca
+const GAS_RETRY_DELAY = [0, 1500, 4000]; // delay antar retry (ms)
+// Hanya action baca yang aman diulang otomatis. Action tulis tidak di-retry
+// agar tidak dobel (mis. milestone terduplikat / "sudah dihapus").
+const GAS_SAFE_RETRY_ACTIONS = new Set([
+  'getDefects', 'getProjects', 'getMetrics', 'getUsers', 'getPhotos',
+  'getUrgentDefects', 'getDefectById', 'validateUser',
+]);
 
 async function gasCall(action, payload = {}) {
   if (!CONFIG.GAS_URL) throw new Error('GAS_URL belum dikonfigurasi');
 
+  const maxAttempts = GAS_SAFE_RETRY_ACTIONS.has(action) ? GAS_MAX_RETRY : 1;
   let lastErr;
-  for (let attempt = 0; attempt < GAS_MAX_RETRY; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     // Delay sebelum retry (tidak untuk percobaan pertama)
     if (attempt > 0) {
       await new Promise(r => setTimeout(r, GAS_RETRY_DELAY[attempt]));
-      console.log(`[GAS] Retry ${attempt}/${GAS_MAX_RETRY - 1} — action: ${action}`);
+      console.log(`[GAS] Retry ${attempt}/${maxAttempts - 1} — action: ${action}`);
     }
 
     // AbortController untuk timeout per-attempt
@@ -3195,6 +3202,7 @@ async function gasCall(action, payload = {}) {
       }
 
       STATE.gasAvailable = true;
+      STATE.lastGasSuccessAt = Date.now();
       _gasResetConnectionBanner();
       return json.data;
 
@@ -3213,9 +3221,7 @@ async function gasCall(action, payload = {}) {
       // Jika error bukan timeout/network (misal error GAS logic atau HTML redirect),
       // jangan retry — langsung throw
       if (!isAbort && !isNetwork) {
-        STATE.gasAvailable = false;
-        _gasShowConnectionBanner(err.message);
-        break; // keluar loop, jangan retry
+        break; // error logika/server: ditangani pemanggil, bukan banner jaringan
       }
       // Timeout atau network error → coba lagi
     }
@@ -3261,15 +3267,15 @@ function _gasShowConnectionBanner(reason) {
   banner.innerHTML = `
     <span style="font-size:16px;flex-shrink:0">📡</span>
     <div style="flex:1;min-width:0">
-      <div style="font-size:12px;font-weight:700;color:#fff">Koneksi GAS Terputus</div>
+      <div style="font-size:12px;font-weight:700;color:#fff">Check Jaringan</div>
       <div style="font-size:10px;color:rgba(255,255,255,.8);overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
-           title="${escHtml(reason)}">${escHtml(reason)}</div>
+           title="${escHtml(reason)}">Koneksi ke server belum stabil — data terakhir tetap ditampilkan.</div>
     </div>
     <button onclick="_gasRetryConnection()" style="
       background:rgba(255,255,255,.2);border:1px solid rgba(255,255,255,.4);
       color:#fff;border-radius:6px;padding:5px 10px;font-size:11px;
       font-weight:700;cursor:pointer;flex-shrink:0;white-space:nowrap">
-      🔄 Retry
+      🔄 Coba Lagi
     </button>
     <button onclick="_gasResetConnectionBanner()" style="
       background:transparent;border:none;color:rgba(255,255,255,.7);
@@ -3290,14 +3296,20 @@ async function _gasRetryConnection() {
     const btn = banner.querySelector('button');
     if (btn) { btn.textContent = '⏳ Mencoba...'; btn.disabled = true; }
   }
+  const before = STATE.lastGasSuccessAt || 0;
   try {
     await fetchAndRender(false);
-    _gasResetConnectionBanner();
-    showToast('success', '✅ Koneksi pulih', `${STATE.defects.length} defect dimuat`);
+    if ((STATE.lastGasSuccessAt || 0) > before) {
+      _gasResetConnectionBanner();
+      showToast('success', '✅ Jaringan pulih', `${STATE.defects.length} defect dimuat`);
+    } else if (banner) {
+      const btn = banner.querySelector('button');
+      if (btn) { btn.textContent = '🔄 Coba Lagi'; btn.disabled = false; }
+    }
   } catch(e) {
     if (banner) {
       const btn = banner.querySelector('button');
-      if (btn) { btn.textContent = '🔄 Retry'; btn.disabled = false; }
+      if (btn) { btn.textContent = '🔄 Coba Lagi'; btn.disabled = false; }
     }
   }
 }
@@ -3601,11 +3613,13 @@ async function fetchAndRender(toast = false) {
   if (STATE.isLoading) return;
   STATE.isLoading = true;
   try {
-    // ── FIX v7: Load defects + projects secara paralel untuk dashboard lengkap ──
-    const [rawDefects, rawProjects] = await Promise.allSettled([
-      gasGetDefects(),
-      gasGetProjects(),
-    ]);
+    // Berurutan agar tidak membebani GAS dengan request bersamaan dari HP.
+    const settle = async (fn) => {
+      try { return { status: 'fulfilled', value: await fn() }; }
+      catch (reason) { return { status: 'rejected', reason }; }
+    };
+    const rawDefects = await settle(() => gasGetDefects());
+    const rawProjects = await settle(() => gasGetProjects());
 
     // Process defects
     let newDefects;
@@ -6185,9 +6199,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const savedSession = restoreSession();
   if (savedSession) {
     applySession(savedSession);
-    // ── Cek koneksi GAS (dengan token sesi)
-    try { await gasCall('getMetrics', {}); STATE.gasAvailable = true; console.log('✅ GAS terhubung'); }
-    catch (e) { if (!e._authExpired) { STATE.gasAvailable = false; showToast('warn', 'Mode Offline', 'Menggunakan data lokal'); } }
     await fetchAndRender();
     startPolling();
     startLiveTick();
@@ -8272,7 +8283,7 @@ async function exportPDF() {
 // ════════════════════════════════════════════════════
 // SMART POLLING — Auto-refresh setiap 30 detik
 // ════════════════════════════════════════════════════
-const POLL_INTERVAL_MS = 30000; // 30 detik
+const POLL_INTERVAL_MS = 60000; // 60 detik — lebih stabil untuk GAS/HP
 
 function startPolling() {
   if (STATE.pollingTimer) clearInterval(STATE.pollingTimer);
@@ -8280,12 +8291,13 @@ function startPolling() {
     // Jangan poll saat modal buka atau sedang upload
     if (document.getElementById('detail-modal')?.classList.contains('open')) return;
     if (document.getElementById('project-modal')?.classList.contains('open')) return;
+    if (document.hidden) return;
     if (STATE.isLoading) return;
     // Flush pending resolves setiap poll — auto-retry yang gagal saat offline
     await _flushPendingResolve();
     await fetchAndRender(false);
   }, POLL_INTERVAL_MS);
-  console.log('[Polling] Started — interval 30s');
+  console.log('[Polling] Started — interval 60s');
 }
 
 function stopPolling() {
