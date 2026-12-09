@@ -7484,6 +7484,18 @@ function openTaskPhotoLightbox(photoUrl, taskTitle, kind) {
   lbUpdateNav();
 }
 
+// ── Sinkronkan detail project dari backend ─────────────────────
+async function _syncProjectDetail(pid) {
+  try {
+    const raw = await gasGetProjects();
+    if (Array.isArray(raw)) STATE.projects = raw;
+  } catch(e) {
+    console.warn('[syncProjectDetail] gagal, pakai data lokal:', e.message);
+  }
+  openProject(pid);
+  _renderProjectCards();
+}
+
 // ── Tambah milestone ke project yang sudah ada (SPV/GM) ───────
 async function addProjectTask() {
   const pid = typeof STATE.currentProject === 'string' ? STATE.currentProject : '';
@@ -7504,8 +7516,7 @@ async function addProjectTask() {
       p['_tasks'].push(result.task);
     }
     if (inp) inp.value = '';
-    openProject(pid);
-    _renderProjectCards();
+    await _syncProjectDetail(pid);
     showToast('success', '✅ Milestone ditambah', title);
   } catch(e) {
     showToast('error', 'Gagal tambah milestone', e.message);
@@ -7544,8 +7555,7 @@ async function saveProjectTaskTitle(pid, taskId) {
     const p = STATE.projects.find(x => x['ProjectID'] === pid);
     const task = (p?._tasks || []).find(t => t['TaskID'] === taskId);
     if (task) task['Title'] = result?.task?.Title || title;
-    openProject(pid);
-    _renderProjectCards();
+    await _syncProjectDetail(pid);
     showToast('success', '✅ Milestone diperbarui', title);
   } catch(e) {
     showToast('error', 'Gagal edit milestone', e.message);
@@ -7569,12 +7579,21 @@ async function confirmDeleteProjectTask(pid, taskId) {
     if (result?.error) throw new Error(result.error);
     const p = STATE.projects.find(x => x['ProjectID'] === pid);
     if (p) p['_tasks'] = (p['_tasks'] || []).filter(t => t['TaskID'] !== taskId);
-    openProject(pid);
-    _renderProjectCards();
+    await _syncProjectDetail(pid);
     showToast('success', '🗑 Milestone dihapus', taskId);
   } catch(e) {
+    // Hapus pertama bisa sudah berhasil di server tetapi responsnya hilang /
+    // UI masih basi; percobaan berikutnya dibalas "sudah dihapus".
+    // Itu keadaan akhir yang diinginkan, bukan kegagalan.
+    if (/sudah dihapus/i.test(e.message || '')) {
+      const p = STATE.projects.find(x => x['ProjectID'] === pid);
+      if (p) p['_tasks'] = (p['_tasks'] || []).filter(t => t['TaskID'] !== taskId);
+      await _syncProjectDetail(pid);
+      showToast('success', '🗑 Milestone sudah terhapus', taskId);
+      return;
+    }
     showToast('error', 'Gagal hapus milestone', e.message);
-    openProject(pid);
+    await _syncProjectDetail(pid);
   }
 }
 
