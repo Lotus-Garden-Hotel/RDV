@@ -2788,6 +2788,7 @@ let STATE = {
   user: null, role: 'HK', token: null,
   defects: [], activeFilter: 'ALL', defectMonth: '', _areaFilter: 'ALL', _reportAreaType: 'ROOM',
   projects: [], projFilter: 'ALL', projDeptFilter: 'ALL', projMonth: '', currentProject: null,
+  deletedTaskIds: [], deletingTaskIds: [],
   currentDefect: null,
   isLoading: false,
   photoBeforeData: null,
@@ -3623,7 +3624,7 @@ async function fetchAndRender(toast = false) {
 
     // Process projects (non-fatal jika gagal)
     if (rawProjects.status === 'fulfilled' && Array.isArray(rawProjects.value)) {
-      STATE.projects = rawProjects.value;
+      STATE.projects = _applyDeletedTaskTombstones(rawProjects.value);
     }
 
     // ── DIFF DETECTION: cek perubahan sejak poll terakhir ──
@@ -6725,7 +6726,7 @@ async function renderProjectList() {
 
   try {
     const raw = await gasGetProjects();
-    STATE.projects = (raw || []);
+    STATE.projects = _applyDeletedTaskTombstones(raw || []);
   } catch(e) {
     if (!STATE.projects.length) {
       el.innerHTML = `<div class="text-muted text-sm" style="text-align:center;padding:30px">Gagal memuat projects. Cek koneksi.</div>`;
@@ -6998,7 +6999,8 @@ function openProject(id) {
   const target   = p['TargetDate']|| '';
   const notes    = p['Notes']     || '';
   const linked   = (p['LinkedDefects'] || '').split(',').filter(Boolean);
-  const tasks    = p['_tasks']    || [];
+  const tasks    = (p['_tasks'] || []).filter(t =>
+    t['Status'] !== 'DELETED' && !(STATE.deletedTaskIds || []).includes(t['TaskID']));
 
   // Tampilkan/sembunyikan tombol Edit & Hapus (hanya SPV/GM)
   const canManage = ['SPV','GM'].includes(STATE.role);
@@ -7484,11 +7486,33 @@ function openTaskPhotoLightbox(photoUrl, taskTitle, kind) {
   lbUpdateNav();
 }
 
+// ── Tombstone milestone terhapus ───────────────────────────────
+// Respons getProjects yang dimulai sebelum penghapusan (polling/sinkronisasi)
+// bisa tiba sesudahnya dan membawa snapshot lama. Tombstone memastikan
+// milestone yang sudah terhapus di server tidak muncul lagi di tampilan.
+function _applyDeletedTaskTombstones(projects) {
+  const deleted = new Set(STATE.deletedTaskIds || []);
+  if (!deleted.size || !Array.isArray(projects)) return projects;
+  projects.forEach(p => {
+    if (Array.isArray(p['_tasks'])) {
+      p['_tasks'] = p['_tasks'].filter(t => !deleted.has(t['TaskID']));
+    }
+  });
+  return projects;
+}
+
+function _markTaskDeleted(pid, taskId) {
+  STATE.deletedTaskIds = STATE.deletedTaskIds || [];
+  if (!STATE.deletedTaskIds.includes(taskId)) STATE.deletedTaskIds.push(taskId);
+  const p = STATE.projects.find(x => x['ProjectID'] === pid);
+  if (p) p['_tasks'] = (p['_tasks'] || []).filter(t => t['TaskID'] !== taskId);
+}
+
 // ── Sinkronkan detail project dari backend ─────────────────────
 async function _syncProjectDetail(pid) {
   try {
     const raw = await gasGetProjects();
-    if (Array.isArray(raw)) STATE.projects = raw;
+    if (Array.isArray(raw)) STATE.projects = _applyDeletedTaskTombstones(raw);
   } catch(e) {
     console.warn('[syncProjectDetail] gagal, pakai data lokal:', e.message);
   }
@@ -7574,11 +7598,15 @@ function askDeleteProjectTask(pid, taskId) {
 }
 
 async function confirmDeleteProjectTask(pid, taskId) {
+  STATE.deletingTaskIds = STATE.deletingTaskIds || [];
+  if (STATE.deletingTaskIds.includes(taskId)) return;
+  STATE.deletingTaskIds.push(taskId);
   try {
     const result = await gasCall('deleteProjectTask', { projectId: pid, taskId });
     if (result?.error) throw new Error(result.error);
-    const p = STATE.projects.find(x => x['ProjectID'] === pid);
-    if (p) p['_tasks'] = (p['_tasks'] || []).filter(t => t['TaskID'] !== taskId);
+    _markTaskDeleted(pid, taskId);
+    openProject(pid);
+    _renderProjectCards();
     await _syncProjectDetail(pid);
     showToast('success', '🗑 Milestone dihapus', taskId);
   } catch(e) {
@@ -7586,14 +7614,17 @@ async function confirmDeleteProjectTask(pid, taskId) {
     // UI masih basi; percobaan berikutnya dibalas "sudah dihapus".
     // Itu keadaan akhir yang diinginkan, bukan kegagalan.
     if (/sudah dihapus/i.test(e.message || '')) {
-      const p = STATE.projects.find(x => x['ProjectID'] === pid);
-      if (p) p['_tasks'] = (p['_tasks'] || []).filter(t => t['TaskID'] !== taskId);
+      _markTaskDeleted(pid, taskId);
+      openProject(pid);
+      _renderProjectCards();
       await _syncProjectDetail(pid);
       showToast('success', '🗑 Milestone sudah terhapus', taskId);
       return;
     }
     showToast('error', 'Gagal hapus milestone', e.message);
     await _syncProjectDetail(pid);
+  } finally {
+    STATE.deletingTaskIds = (STATE.deletingTaskIds || []).filter(id => id !== taskId);
   }
 }
 
@@ -8220,6 +8251,7 @@ function startPolling() {
   STATE.pollingTimer = setInterval(async () => {
     // Jangan poll saat modal buka atau sedang upload
     if (document.getElementById('detail-modal')?.classList.contains('open')) return;
+    if (document.getElementById('project-modal')?.classList.contains('open')) return;
     if (STATE.isLoading) return;
     // Flush pending resolves setiap poll — auto-retry yang gagal saat offline
     await _flushPendingResolve();
