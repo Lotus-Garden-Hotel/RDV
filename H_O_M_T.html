@@ -5857,9 +5857,10 @@ function renderAnalytics() {
     ? STATE.defects.filter(d => _defectMonthKey(d) === STATE.analyticsMonth)
     : STATE.defects;
   // Nama data lama/test yang disembunyikan dari daftar statistik per orang
-  const HIDDEN_STATS_NAMES = ['heksal', 'priyono', 'itlotus'];
+  // Cocok persis huruf besar/kecil: varian kapital adalah user aktif, jangan disembunyikan
+  const HIDDEN_STATS_NAMES = ['Heksal', 'priyono', 'ITLOTUS'];
   const isHiddenStatsName = name => {
-    const base = String(name || '').replace(/\s*\([^)]*\)\s*$/, '').trim().toLowerCase();
+    const base = String(name || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
     return HIDDEN_STATS_NAMES.includes(base);
   };
 
