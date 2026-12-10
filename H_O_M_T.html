@@ -2788,7 +2788,7 @@ let STATE = {
   user: null, role: 'HK', token: null,
   defects: [], activeFilter: 'ALL', defectMonth: '', _areaFilter: 'ALL', _reportAreaType: 'ROOM',
   projects: [], projFilter: 'ALL', projDeptFilter: 'ALL', projMonth: '', currentProject: null,
-  deletedTaskIds: [], deletingTaskIds: [], localAddedTasks: [], localTaskTitles: {},
+  deletedTaskIds: [], deletingTaskIds: [], localAddedTasks: [], localTaskTitles: {}, deletedTaskPhotos: {},
   currentDefect: null,
   isLoading: false,
   photoBeforeData: null,
@@ -7123,7 +7123,12 @@ function openProject(id) {
               ${has ? '✅' : kind === 'before' ? 'B' : 'A'}
              </button>`
           : '';
-        return `<span style="display:flex;align-items:center;gap:4px;flex-shrink:0" title="Foto ${label}">${thumb}${btn}</span>`;
+        const delBtn = (has && canManage)
+          ? `<button id="task-photodel-${kind}-${tid}" onclick="event.stopPropagation();askDeleteTaskPhoto('${pid}','${tid}','${kind}',this);"
+              title="Hapus foto ${label}"
+              style="background:rgba(239,68,68,0.10);border:1px solid rgba(239,68,68,0.35);border-radius:6px;color:var(--accent-red);font-size:11px;font-weight:700;min-width:24px;height:24px;padding:0 4px;cursor:pointer;flex-shrink:0;display:flex;align-items:center;justify-content:center">🗑</button>`
+          : '';
+        return `<span style="display:flex;align-items:center;gap:4px;flex-shrink:0" title="Foto ${label}">${thumb}${btn}${delBtn}</span>`;
       };
       const photoHtml = photoGroup('before', tBefore, 'Before (sebelum)') + photoGroup('after', tAfter, 'After (sesudah)');
       const manageHtml = canManage && status !== 'COMPLETED'
@@ -7437,6 +7442,7 @@ async function handleTaskPhotoUpload(input) {
     }
 
     const photoUrl = saveResult.driveUrl || saveResult.photoId;
+    if (STATE.deletedTaskPhotos) delete STATE.deletedTaskPhotos[taskId + ':' + photoKind];
 
     // ── Update STATE lokal ──
     const p = STATE.projects.find(x => x['ProjectID'] === pid);
@@ -7483,6 +7489,38 @@ async function handleTaskPhotoUpload(input) {
   }
 }
 
+// Hapus foto Before/After milestone (SPV/GM) — konfirmasi dua ketuk
+function askDeleteTaskPhoto(pid, taskId, kind, btn) {
+  if (!btn.dataset.confirm) {
+    btn.dataset.confirm = '1';
+    btn.textContent = 'Hapus?';
+    setTimeout(() => { if (btn.isConnected) { delete btn.dataset.confirm; btn.textContent = '🗑'; } }, 3000);
+    return;
+  }
+  deleteTaskPhoto(pid, taskId, kind);
+}
+
+async function deleteTaskPhoto(pid, taskId, kind) {
+  try {
+    const result = await gasCall('deleteTaskPhoto', { projectId: pid, taskId, slot: kind });
+    if (result?.error) throw new Error(result.error);
+    STATE.deletedTaskPhotos = STATE.deletedTaskPhotos || {};
+    STATE.deletedTaskPhotos[taskId + ':' + kind] = true;
+    const p = STATE.projects.find(x => x['ProjectID'] === pid);
+    const task = (p?._tasks || []).find(t => t['TaskID'] === taskId);
+    if (task) {
+      if (kind === 'before') task['PhotoBeforeURL'] = '';
+      else { task['PhotoAfterURL'] = ''; task['PhotoURL'] = ''; }
+    }
+    showToast('success', `Foto ${kind === 'before' ? 'Before' : 'After'} dihapus`, taskId);
+    openProject(pid);
+    _renderProjectCards();
+    await _syncProjectDetail(pid);
+  } catch (err) {
+    showToast('error', 'Gagal hapus foto', err.message);
+  }
+}
+
 // Buka lightbox untuk foto task — reuse infrastruktur lightbox Defect
 function openTaskPhotoLightbox(photoUrl, taskTitle, kind) {
   if (!photoUrl) return;
@@ -7510,6 +7548,9 @@ function _applyLocalTaskOverlays(projects) {
     p['_tasks'] = (p['_tasks'] || []).filter(t => !deleted.has(t['TaskID']));
     p['_tasks'].forEach(t => {
       if (titles[t['TaskID']]) t['Title'] = titles[t['TaskID']];
+      const dp = STATE.deletedTaskPhotos || {};
+      if (dp[t['TaskID'] + ':before']) t['PhotoBeforeURL'] = '';
+      if (dp[t['TaskID'] + ':after']) { t['PhotoAfterURL'] = ''; t['PhotoURL'] = ''; }
     });
     (STATE.localAddedTasks || [])
       .filter(x => x.projectId === p['ProjectID'] && !deleted.has(x.task['TaskID']))
