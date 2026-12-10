@@ -2421,6 +2421,20 @@ body::before {
 <div id="toast-container"></div>
 
 <!-- ═══ DETAIL MODAL ═══ -->
+<div class="modal-backdrop" id="engineer-works-modal">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <div class="modal-header">
+      <div class="modal-title" id="ew-title">Pekerjaan</div>
+      <button class="modal-close-btn" onclick="closeEngineerWorks()" aria-label="Tutup">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="modal-sub" id="ew-meta"></div>
+      <div id="ew-list"></div>
+    </div>
+  </div>
+</div>
+
 <div class="modal-backdrop" id="detail-modal">
   <div class="modal">
     <div class="modal-handle"></div>
@@ -5841,6 +5855,40 @@ function resetReportForm() {
 // ════════════════════════════════════════════════════
 // ANALYTICS
 // ════════════════════════════════════════════════════
+function openEngineerWorks(encodedName) {
+  const name = decodeURIComponent(encodedName || '');
+  const month = (STATE.analyticsMonth === null || STATE.analyticsMonth === undefined)
+    ? _monthKey(Date.now()) : STATE.analyticsMonth;
+  const works = STATE.defects
+    .filter(d => d.engineer === name && (d.status === 'CLOSED' || d.status === 'RESOLVED'))
+    .filter(d => !month || _defectMonthKey(d) === month)
+    .sort((a, b) => (b.closedAt || b.resolvedAt || b.createdAt || 0) - (a.closedAt || a.resolvedAt || a.createdAt || 0));
+  const titleEl = document.getElementById('ew-title');
+  const metaEl = document.getElementById('ew-meta');
+  const listEl = document.getElementById('ew-list');
+  if (!titleEl || !metaEl || !listEl) return;
+  titleEl.textContent = name;
+  metaEl.textContent = `${works.length} pekerjaan selesai${month ? ' · ' + _monthLabel(month) : ' · Semua bulan'} — ketuk untuk detail`;
+  listEl.innerHTML = works.length ? works.map(d => {
+    const doneTs = d.closedAt || d.resolvedAt || d.createdAt;
+    const doneLabel = doneTs ? new Date(doneTs).toLocaleDateString('id-ID', { day:'numeric', month:'short', year:'numeric' }) : '—';
+    return `<div class="ana-row" style="cursor:pointer" onclick="closeEngineerWorks();openDefect('${d.id}')">
+      <div style="flex:1;min-width:0">
+        <div class="ana-name">${escHtml(_roomLabel(d))} · ${escHtml((d.category || '').replace('_','/'))}</div>
+        <div class="ana-sub">${escHtml((d.desc || '').substring(0, 70))}</div>
+        <div class="ana-sub">${escHtml(d.id)} · ${escHtml(getStatusLabel(d.status))} · Selesai ${doneLabel}</div>
+      </div>
+      <div style="font-size:16px;color:var(--text-2)">›</div>
+    </div>`;
+  }).join('') : '<div class="text-muted text-sm">Tidak ada pekerjaan selesai pada bulan ini.</div>';
+  document.getElementById('engineer-works-modal').classList.add('open');
+}
+
+function closeEngineerWorks() {
+  const el = document.getElementById('engineer-works-modal');
+  if (el) el.classList.remove('open');
+}
+
 function renderAnalytics() {
   const fmtMin = m => { if(!m) return '—'; const h=Math.floor(m/60),mn=m%60; return h>0?`${h}j ${mn}m`:`${mn}m`; };
 
@@ -5880,7 +5928,7 @@ function renderAnalytics() {
 
   // ── Engineering performance (leaderboard jumlah selesai)
   const eng = {}; defects.filter(d=>d.engineer&&!isHiddenStatsName(d.engineer)&&(d.status==='CLOSED'||d.status==='RESOLVED')).forEach(d => { eng[d.engineer]=(eng[d.engineer]||0)+1; });
-  document.getElementById('eng-leaderboard').innerHTML = Object.entries(eng).sort((a,b)=>b[1]-a[1]).map(([n,c],i)=>`<div class="lb-item"><div class="lb-rank ${['gold','silver','bronze'][i]||''}">#${i+1}</div><div class="lb-name">${n}</div><div class="lb-stat">${c} selesai</div></div>`).join('') || '<div class="text-muted">Belum ada data.</div>';
+  document.getElementById('eng-leaderboard').innerHTML = Object.entries(eng).sort((a,b)=>b[1]-a[1]).map(([n,c],i)=>`<div class="lb-item" style="cursor:pointer" onclick="openEngineerWorks('${encodeURIComponent(n)}')"><div class="lb-rank ${['gold','silver','bronze'][i]||''}">#${i+1}</div><div class="lb-name">${escHtml(n)}</div><div class="lb-stat">${c} selesai ›</div></div>`).join('') || '<div class="text-muted">Belum ada data.</div>';
 
   // ── Duration per Engineer (dengan fallback timestamp)
   const engDur = {};
@@ -5898,7 +5946,7 @@ function renderAnalytics() {
   if (engDurEl) {
     const rows = Object.entries(engDur).sort((a,b)=>avgArr(a[1].repair)-avgArr(b[1].repair));
     engDurEl.innerHTML = rows.length ? rows.map(([name, v], i) => `
-      <div class="ana-row">
+      <div class="ana-row" style="cursor:pointer" onclick="openEngineerWorks('${encodeURIComponent(name)}')">
         <div class="ana-rank">#${i+1}</div>
         <div style="flex:1">
           <div class="ana-name">${escHtml(name)}</div>
