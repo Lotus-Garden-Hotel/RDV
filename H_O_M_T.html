@@ -1476,7 +1476,7 @@ body::before {
 /* ENGINEER LEADERBOARD */
 .leaderboard { display: flex; flex-direction: column; gap: 8px; }
 .lb-item { display: flex; align-items: center; gap: 12px; padding: 12px; background: var(--bg-2); border-radius: var(--radius-sm); }
-.lb-rank { font-family: var(--font-display); font-size: 20px; font-weight: 800; color: var(--text-2); width: 28px; }
+.lb-rank { font-family: var(--font-display); font-size: 18px; font-weight: 800; color: var(--text-2); width: 38px; flex: 0 0 38px; }
 .lb-rank.gold { color: #f59e0b; }
 .lb-rank.silver { color: #94a3b8; }
 .lb-rank.bronze { color: #cd7f32; }
@@ -5856,6 +5856,12 @@ function renderAnalytics() {
   const defects = STATE.analyticsMonth
     ? STATE.defects.filter(d => _defectMonthKey(d) === STATE.analyticsMonth)
     : STATE.defects;
+  // Nama data lama/test yang disembunyikan dari daftar statistik per orang
+  const HIDDEN_STATS_NAMES = ['heksal', 'priyono', 'itlotus'];
+  const isHiddenStatsName = name => {
+    const base = String(name || '').replace(/\s*\([^)]*\)\s*$/, '').trim().toLowerCase();
+    return HIDDEN_STATS_NAMES.includes(base);
+  };
 
   // ── Status donut
   const counts = { OPEN:0, IN_PROGRESS:0, RESOLVED:0, CLOSED:0 };
@@ -5872,12 +5878,12 @@ function renderAnalytics() {
   document.getElementById('cat-chart').innerHTML = Object.entries(cats).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<div class="bar-row"><div class="bar-label">${k}</div><div class="bar-track"><div class="bar-fill" style="width:${(v/maxC)*100}%"></div></div><div class="bar-val">${v}</div></div>`).join('') || '<div class="text-muted">Belum ada data.</div>';
 
   // ── Engineering performance (leaderboard jumlah selesai)
-  const eng = {}; defects.filter(d=>d.engineer&&(d.status==='CLOSED'||d.status==='RESOLVED')).forEach(d => { eng[d.engineer]=(eng[d.engineer]||0)+1; });
+  const eng = {}; defects.filter(d=>d.engineer&&!isHiddenStatsName(d.engineer)&&(d.status==='CLOSED'||d.status==='RESOLVED')).forEach(d => { eng[d.engineer]=(eng[d.engineer]||0)+1; });
   document.getElementById('eng-leaderboard').innerHTML = Object.entries(eng).sort((a,b)=>b[1]-a[1]).map(([n,c],i)=>`<div class="lb-item"><div class="lb-rank ${['gold','silver','bronze'][i]||''}">#${i+1}</div><div class="lb-name">${n}</div><div class="lb-stat">${c} selesai</div></div>`).join('') || '<div class="text-muted">Belum ada data.</div>';
 
   // ── Duration per Engineer (dengan fallback timestamp)
   const engDur = {};
-  defects.filter(d => d.engineer && (d.startedAt && d.resolvedAt || d.repairDurationMin > 0)).forEach(d => {
+  defects.filter(d => d.engineer && !isHiddenStatsName(d.engineer) && (d.startedAt && d.resolvedAt || d.repairDurationMin > 0)).forEach(d => {
     if (!engDur[d.engineer]) engDur[d.engineer] = { repair:[], wait:[], total:[] };
     const r = d.repairDurationMin > 0 ? d.repairDurationMin : (d.startedAt&&d.resolvedAt ? Math.round((d.resolvedAt-d.startedAt)/60000) : 0);
     const w = d.waitDurationMin   > 0 ? d.waitDurationMin   : (d.createdAt&&d.startedAt  ? Math.round((d.startedAt-d.createdAt)/60000)   : 0);
