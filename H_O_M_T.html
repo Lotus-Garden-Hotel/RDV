@@ -2058,6 +2058,14 @@ body::before {
         <div class="section-sub">Real-time Overview</div>
       </div>
 
+      <div style="margin-bottom:12px">
+        <div style="font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text-2);margin-bottom:6px;padding-left:2px">Bulan (History)</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input type="month" id="analytics-month-filter" class="form-input" style="flex:1" onchange="filterAnalyticsMonth(this)">
+          <button class="btn btn-secondary btn-sm" type="button" onclick="clearAnalyticsMonth()">Semua bulan</button>
+        </div>
+      </div>
+
       <div class="export-bar">
         <button class="btn btn-export-pdf btn-sm" onclick="exportPDF()">📄 Export PDF</button>
         <button class="btn btn-export-csv btn-sm" onclick="exportExcel()" style="background:#1d6f42">📊 Export Excel</button>
@@ -2786,7 +2794,7 @@ const CONFIG = {
 // ════════════════════════════════════════════════════
 let STATE = {
   user: null, role: 'HK', token: null,
-  defects: [], activeFilter: 'ALL', defectMonth: '', _areaFilter: 'ALL', _reportAreaType: 'ROOM',
+  defects: [], activeFilter: 'ALL', defectMonth: '', analyticsMonth: null, _areaFilter: 'ALL', _reportAreaType: 'ROOM',
   projects: [], projFilter: 'ALL', projDeptFilter: 'ALL', projMonth: '', currentProject: null,
   deletedTaskIds: [], deletingTaskIds: [], localAddedTasks: [], localTaskTitles: {}, deletedTaskPhotos: {},
   currentDefect: null,
@@ -4485,6 +4493,18 @@ function filterDefectMonth(el) {
   renderDefectList();
 }
 
+function filterAnalyticsMonth(el) {
+  STATE.analyticsMonth = el.value || '';
+  renderAnalytics();
+}
+
+function clearAnalyticsMonth() {
+  STATE.analyticsMonth = '';
+  const el = document.getElementById('analytics-month-filter');
+  if (el) el.value = '';
+  renderAnalytics();
+}
+
 function clearDefectMonth() {
   STATE.defectMonth = '';
   const el = document.getElementById('defect-month-filter');
@@ -5824,27 +5844,40 @@ function resetReportForm() {
 function renderAnalytics() {
   const fmtMin = m => { if(!m) return '—'; const h=Math.floor(m/60),mn=m%60; return h>0?`${h}j ${mn}m`:`${mn}m`; };
 
+  // Filter bulan Analytics: default bulan berjalan agar data lama tidak
+  // mengotori rata-rata; "Semua bulan" menampilkan seluruh histori.
+  if (STATE.analyticsMonth === null || STATE.analyticsMonth === undefined) {
+    STATE.analyticsMonth = _monthKey(Date.now());
+  }
+  const monthInput = document.getElementById('analytics-month-filter');
+  if (monthInput && monthInput.value !== STATE.analyticsMonth) {
+    monthInput.value = STATE.analyticsMonth;
+  }
+  const defects = STATE.analyticsMonth
+    ? STATE.defects.filter(d => _defectMonthKey(d) === STATE.analyticsMonth)
+    : STATE.defects;
+
   // ── Status donut
   const counts = { OPEN:0, IN_PROGRESS:0, RESOLVED:0, CLOSED:0 };
-  STATE.defects.forEach(d => { if (counts[d.status]!==undefined) counts[d.status]++; });
+  defects.forEach(d => { if (counts[d.status]!==undefined) counts[d.status]++; });
   document.getElementById('leg-open').textContent = counts.OPEN;
   document.getElementById('leg-prog').textContent = counts.IN_PROGRESS;
   document.getElementById('leg-res').textContent = counts.RESOLVED;
   document.getElementById('leg-cls').textContent = counts.CLOSED;
-  document.getElementById('donut-total').textContent = STATE.defects.length;
+  document.getElementById('donut-total').textContent = defects.length;
 
   // ── Defect per kategori (bar chart)
-  const cats = {}; STATE.defects.forEach(d => { cats[d.category]=(cats[d.category]||0)+1; });
+  const cats = {}; defects.forEach(d => { cats[d.category]=(cats[d.category]||0)+1; });
   const maxC = Math.max(...Object.values(cats), 1);
   document.getElementById('cat-chart').innerHTML = Object.entries(cats).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<div class="bar-row"><div class="bar-label">${k}</div><div class="bar-track"><div class="bar-fill" style="width:${(v/maxC)*100}%"></div></div><div class="bar-val">${v}</div></div>`).join('') || '<div class="text-muted">Belum ada data.</div>';
 
   // ── Engineering performance (leaderboard jumlah selesai)
-  const eng = {}; STATE.defects.filter(d=>d.engineer&&(d.status==='CLOSED'||d.status==='RESOLVED')).forEach(d => { eng[d.engineer]=(eng[d.engineer]||0)+1; });
+  const eng = {}; defects.filter(d=>d.engineer&&(d.status==='CLOSED'||d.status==='RESOLVED')).forEach(d => { eng[d.engineer]=(eng[d.engineer]||0)+1; });
   document.getElementById('eng-leaderboard').innerHTML = Object.entries(eng).sort((a,b)=>b[1]-a[1]).map(([n,c],i)=>`<div class="lb-item"><div class="lb-rank ${['gold','silver','bronze'][i]||''}">#${i+1}</div><div class="lb-name">${n}</div><div class="lb-stat">${c} selesai</div></div>`).join('') || '<div class="text-muted">Belum ada data.</div>';
 
   // ── Duration per Engineer (dengan fallback timestamp)
   const engDur = {};
-  STATE.defects.filter(d => d.engineer && (d.startedAt && d.resolvedAt || d.repairDurationMin > 0)).forEach(d => {
+  defects.filter(d => d.engineer && (d.startedAt && d.resolvedAt || d.repairDurationMin > 0)).forEach(d => {
     if (!engDur[d.engineer]) engDur[d.engineer] = { repair:[], wait:[], total:[] };
     const r = d.repairDurationMin > 0 ? d.repairDurationMin : (d.startedAt&&d.resolvedAt ? Math.round((d.resolvedAt-d.startedAt)/60000) : 0);
     const w = d.waitDurationMin   > 0 ? d.waitDurationMin   : (d.createdAt&&d.startedAt  ? Math.round((d.startedAt-d.createdAt)/60000)   : 0);
@@ -5876,7 +5909,7 @@ function renderAnalytics() {
 
   // ── Duration per Kategori (dengan fallback timestamp)
   const catDur = {};
-  STATE.defects.filter(d => d.category && (d.startedAt && d.resolvedAt || d.repairDurationMin > 0)).forEach(d => {
+  defects.filter(d => d.category && (d.startedAt && d.resolvedAt || d.repairDurationMin > 0)).forEach(d => {
     if (!catDur[d.category]) catDur[d.category] = { repair:[], wait:[], total:[], count:0 };
     const r = d.repairDurationMin > 0 ? d.repairDurationMin : (d.startedAt&&d.resolvedAt ? Math.round((d.resolvedAt-d.startedAt)/60000) : 0);
     const w = d.waitDurationMin   > 0 ? d.waitDurationMin   : (d.createdAt&&d.startedAt  ? Math.round((d.startedAt-d.createdAt)/60000)   : 0);
