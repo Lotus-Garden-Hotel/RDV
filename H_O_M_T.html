@@ -7182,7 +7182,7 @@ function openProject(id) {
   } else {
     tasksEl.innerHTML = tasks.map(t => {
       const tid      = t['TaskID']   || '';
-      const tTitle   = (STATE.localTaskTitles || {})[tid] || t['Title'] || '';
+      const tTitle   = String((STATE.localTaskTitles || {})[tid] || t['Title'] || ''); // judul angka murni (mis. 114) terbaca number dari Sheet
       const tStat    = t['Status']   || 'TODO';
       const tDoneBy  = t['DoneBy']    || '';
       const tPhoto   = t['PhotoURL'] || '';
@@ -8156,7 +8156,7 @@ function exportExcel() {
     (p['_tasks'] || []).forEach(t => {
       taskRows.push([
         p['ProjectID']||'-',
-        (p['Title']||'-').substring(0,35),
+        String(p['Title']||'-').substring(0,35),
         t['TaskID']||'-',
         (t['Title']||t['Name']||'-'),
         t['Status']||'-',
@@ -8347,7 +8347,7 @@ async function exportPDF() {
       const deptLabel = { ENG:'Engineering', HK:'Housekeeping', BOTH:'ENG+HK', VENDOR:'Vendor', VENDOR_ENG:'Vendor+ENG' }[p['Department']] || p['Department'];
       return [
         p['ProjectID']  || '—',
-        (p['Title']     || '—').substring(0,35),
+        String(p['Title']     || '—').substring(0,35),
         deptLabel,
         p['VendorName'] || '—',
         p['Priority']   || '—',
